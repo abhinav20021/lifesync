@@ -1,0 +1,15 @@
+[project]
+name = "lifesync-ops"
+version = "0.1.0"
+description = "Gemini-powered event-to-consequence coordination for grocery frontline operations"
+requires-python = ">=3.11"
+dependencies = [
+ "fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1", "pydantic>=2.7,<3",
+ "python-dotenv>=1.0,<2", "httpx>=0.27,<1", "google-genai>=1.20,<3",
+ "twilio>=9.0,<10", "python-multipart>=0.0.9,<1"
+]
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

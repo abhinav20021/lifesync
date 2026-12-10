@@ -1,0 +1,11 @@
+.git
+.env
+*.db
+*.db-*
+.venv
+.pytest_cache
+__pycache__
+*.pyc
+*.zip
+tests
+.DS_Store

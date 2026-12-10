@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: lifesync-ops-staging
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: PUBLIC_DEPLOYMENT
+        value: "true"
+      - key: ENABLE_EXTERNAL_ACTIONS
+        value: "false"
+      - key: DATABASE_PATH
+        value: /tmp/lifesync_ops.db
+      - key: APP_ACCESS_PASSWORD
+        generateValue: true
+      - key: APP_SESSION_SECRET
+        generateValue: true
+      - key: SUPERVISOR_TOKEN
+        generateValue: true

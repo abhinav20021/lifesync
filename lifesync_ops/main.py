@@ -1,0 +1,208 @@
+"""FastAPI local MVP. Real integrations disabled unless explicitly configured."""
+import hmac
+import json
+import logging
+import hashlib
+import time
+from fastapi.responses import JSONResponse, RedirectResponse
+from pathlib import Path
+from fastapi import FastAPI,HTTPException,WebSocket,Header,Request
+from fastapi.responses import HTMLResponse,Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel,Field
+from .config import Config,config as default_config
+from .engine import CONTEXT,STORE_ID,Engine,EventInput
+from .store import Store
+from .integrations import execute,IntegrationError,twiml_call,validate_twilio
+from .voice import live_socket
+
+log=logging.getLogger(__name__)
+STATIC_DIR=Path(__file__).resolve().parent.parent/'static'
+
+class TextIn(BaseModel):
+    text:str=Field(min_length=5,max_length=1800)
+
+class Approval(BaseModel):
+    reason:str=Field(default='Approved by on-duty supervisor',max_length=240)
+
+
+def make_app(cfg:Config|None=None):
+    cfg=cfg or default_config
+    if cfg.public_deployment and not cfg.staging_ready:
+        raise RuntimeError('PUBLIC_DEPLOYMENT requires APP_ACCESS_PASSWORD (16+ chars) and APP_SESSION_SECRET (32+ chars); APP_ACCESS_PASSWORD must differ from SUPERVISOR_TOKEN')
+    store=Store(cfg.db_path)
+    engine=Engine(store)
+    app=FastAPI(title='LifeSync Ops - Frontline Coordination MVP',version='0.1.0')
+    app.state.db=store;app.state.engine=engine;app.state.cfg=cfg
+
+    SESSION_COOKIE = 'lifesync_ops_session'
+
+    def signed_session_valid(raw: str | None) -> bool:
+        if not cfg.public_deployment:
+            return True
+        if not raw:
+            return False
+        try:
+            expires_raw, signature = raw.split('.', 1)
+            expires = int(expires_raw)
+            if expires < int(time.time()) or expires > int(time.time()) + 24 * 3600:
+                return False
+            expected = hmac.new(cfg.session_secret.encode(), expires_raw.encode(), hashlib.sha256).hexdigest()
+            return hmac.compare_digest(signature, expected)
+        except (ValueError, TypeError):
+            return False
+
+    def new_session() -> str:
+        expires_raw = str(int(time.time()) + 12 * 3600)
+        signature = hmac.new(cfg.session_secret.encode(), expires_raw.encode(), hashlib.sha256).hexdigest()
+        return expires_raw + '.' + signature
+
+    @app.middleware('http')
+    async def protect_demo(request: Request, call_next):
+        if cfg.public_deployment:
+            p = request.url.path
+            if p != '/healthz' and p != '/login' and not p.startswith('/twilio/'):
+                if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
+                    if p == '/' and request.method == 'GET':
+                        return RedirectResponse('/login', status_code=303)
+                    return JSONResponse({'detail': 'Sign in to LifeSync Ops first.'}, status_code=401)
+        return await call_next(request)
+
+    @app.get('/healthz')
+    def healthz():
+        return {'status': 'ok'}
+
+    @app.get('/login', response_class=HTMLResponse)
+    def login_page():
+        if not cfg.public_deployment:
+            return RedirectResponse('/', status_code=303)
+        return '''<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeSync Ops Sign In</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c121b;color:#e8eef7;font:16px system-ui}main{width:min(390px,90vw);background:#172437;border:1px solid #334a65;border-radius:16px;padding:30px;box-sizing:border-box}input,button{display:block;width:100%;padding:13px;margin-top:12px;box-sizing:border-box;border-radius:8px;font:inherit}input{background:#081421;color:white;border:1px solid #40618b}button{background:#185c86;color:white;border:0;cursor:pointer}.note{color:#a9bdd2;font-size:13px}</style></head><body><main><h2>LifeSync Ops</h2><p class="note">Private hackathon staging dashboard</p><form method="post" action="/login"><label>Access password</label><input type="password" name="password" minlength="16" required autocomplete="current-password"><button type="submit">Sign in</button></form></main></body></html>'''
+
+    @app.post('/login')
+    async def login(request: Request):
+        if not cfg.public_deployment:
+            return RedirectResponse('/', status_code=303)
+        form = await request.form()
+        provided = str(form.get('password', ''))
+        if not hmac.compare_digest(provided, cfg.app_password):
+            return HTMLResponse('Access denied. <a href="/login">Try again</a>.', status_code=403)
+        response = RedirectResponse('/', status_code=303)
+        response.set_cookie(SESSION_COOKIE, new_session(), max_age=12 * 3600,
+                            httponly=True, secure=True, samesite='strict')
+        return response
+
+    @app.post('/logout')
+    async def logout():
+        response = RedirectResponse('/login', status_code=303)
+        response.delete_cookie(SESSION_COOKIE)
+        return response
+
+    app.mount('/static',StaticFiles(directory=STATIC_DIR),name='static')
+
+    def supervisor(token:str|None):
+        if not cfg.supervisor_ready:
+            raise HTTPException(503,'Set a strong SUPERVISOR_TOKEN (at least 16 chars) in .env')
+        if not token or not hmac.compare_digest(token,cfg.supervisor_token):
+            raise HTTPException(403,'Supervisor authorization required')
+
+    @app.get('/',response_class=HTMLResponse)
+    async def home():return (STATIC_DIR/'index.html').read_text(encoding='utf8')
+
+    @app.get('/api/info')
+    def info():
+        return {'mode':'LIVE_EXTERNAL' if cfg.external else 'SIMULATED_EXTERNAL',
+                'voice_enabled':cfg.gemini_ready,'text_enabled':cfg.gemini_ready,
+                'supervisor_configured':cfg.supervisor_ready,'model':cfg.live_model,
+                'notice':'PASSWORD-PROTECTED STAGING PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.' if cfg.public_deployment else 'LOCAL PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.'}
+
+    @app.get('/api/context')
+    def context():return CONTEXT
+
+    @app.get('/api/state')
+    def state():return engine.snapshot()
+
+    @app.post('/api/events')
+    def add_event(inp:EventInput):
+        return engine.record(inp)
+
+    @app.post('/api/events/interpret')
+    def interpret(inp:TextIn):
+        if not cfg.gemini_ready:raise HTTPException(503,'Gemini API key or Google Cloud credentials are required for AI interpretation')
+        try:
+            from google import genai
+            from google.genai import types
+            client=(genai.Client(vertexai=True,project=cfg.cloud_project,location=cfg.cloud_location)
+                    if cfg.use_google_cloud else genai.Client(api_key=cfg.gemini_key))
+            prompt=('Convert the following frontline report into ONE typed JSON event. '
+                    'Use only facts explicitly stated; do not invent equipment ID, employee role, supplier ID, '
+                    'temperature or delay minutes. Null for unknown. Existing assets CHILL-01, CHILL-02; '
+                    'supplier DAIRY-07. Kinds cold_chain, staff_absence, supplier_delay. '
+                    'Do not include personnel medical information. '
+                    'If required IDs are unknown, return null and the form will request clarification. '
+                    'Reply JSON matching schema. Worker report: '+inp.text)
+            r=client.models.generate_content(model=cfg.text_model,contents=prompt,
+                    config=types.GenerateContentConfig(response_mime_type='application/json',
+                                                       response_schema=EventInput))
+            obj=json.loads(r.text)
+            obj['source']='text'
+            validated=EventInput.model_validate(obj)
+            return {'draft':validated.model_dump(),'status':'review_before_recording'}
+        except Exception as exc:
+            raise HTTPException(422,'Gemini interpretation needs clarification: '+str(exc)[:350]) from exc
+
+    @app.post('/api/events/{event_id}/resolve')
+    def resolve(event_id:str,x_supervisor_token:str|None=Header(None)):
+        supervisor(x_supervisor_token)
+        try:return engine.resolve(event_id)
+        except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+    @app.post('/api/actions/{action_id}/approve')
+    def approve(action_id:str,approval:Approval,x_supervisor_token:str|None=Header(None)):
+        supervisor(x_supervisor_token)
+        try:
+            reserved=store.reserve(action_id,'supervisor')
+        except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+        try:
+            # Recheck after reservation: never knowingly execute an old plan revision.
+            if reserved['version'] != store.version(reserved['store_id']):
+                raise IntegrationError('Operational context changed after authorization; action aborted')
+            status,outcome=execute(reserved,cfg)
+        except Exception as exc:
+            store.finish(action_id,'failed',{'error':str(exc)[:300],'external':cfg.external})
+            raise HTTPException(502,'Action failed: '+str(exc)[:300]) from exc
+        store.finish(action_id,status,outcome)
+        return {'action':store.action(action_id),'note':'Actual results are distinguished from simulation.'}
+
+    @app.websocket('/ws/live')
+    async def voice_ws(ws:WebSocket):
+        if cfg.public_deployment and not signed_session_valid(ws.cookies.get(SESSION_COOKIE)):
+            await ws.close(code=1008)
+            return
+        await live_socket(ws,cfg)
+
+    @app.post('/twilio/voice/{action_id}')
+    async def twilio_voice(action_id:str,request:Request):
+        data=dict(await request.form())
+        url=cfg.public_base+request.url.path
+        if not validate_twilio(cfg,url,data,request.headers.get('X-Twilio-Signature','')):
+            raise HTTPException(403,'Invalid provider signature')
+        action=store.action(action_id)
+        if not action or action['status']!='awaiting_confirmation':raise HTTPException(404,'Call not active')
+        return Response(twiml_call(action,cfg),media_type='application/xml')
+
+    @app.post('/twilio/confirm/{action_id}')
+    async def twilio_confirm(action_id:str,request:Request):
+        data=dict(await request.form());url=cfg.public_base+request.url.path
+        if not validate_twilio(cfg,url,data,request.headers.get('X-Twilio-Signature','')):
+            raise HTTPException(403,'Invalid provider signature')
+        digit=data.get('Digits','')
+        if digit in ('1','2'):
+            try:store.confirm(action_id,'confirmed' if digit=='1' else 'declined','validated Twilio DTMF')
+            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+        from twilio.twiml.voice_response import VoiceResponse
+        r=VoiceResponse();r.say('Thank you. Your response has been recorded.' if digit in ('1','2') else 'We could not confirm. The supervisor will follow up.');r.hangup()
+        return Response(str(r),media_type='application/xml')
+
+    return app
+
+app=make_app()
