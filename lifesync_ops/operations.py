@@ -112,7 +112,7 @@ class OperationalWorld:
             'receiving_open':sum(r.get('status')!='resolved' for r in s.get('receiving',[])),
             'empty_pick_faces':sum(x.get('status')=='reported_empty' for x in s.get('pick_faces',{}).values()),
             'batches_held':sum(x.get('status')=='inspection_hold' for x in s.get('quality_batches',{}).values()),
-            'packed_handoff_exceptions':sum(o.get('status')=='packed' and o.get('handoff_review') for o in orders),
+            'packed_handoff_exceptions':sum(bool(o.get('status')=='packed' and o.get('handoff_review',False)) for o in orders),
             'peak_pressure_reports':len(s.get('capacity_pressure',[])),
         }
 
