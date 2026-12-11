@@ -8,7 +8,7 @@ NEXT_STEP={
 'cold_chain':'Qualified staff should inspect the chiller and affected dairy stock. Supervisor must review technician contact before anyone is called.',
 'staff_absence':'The shift lead should check coverage and approve any staff reassignment.',
 'supplier_delay':'Receiving should confirm the revised supplier ETA before changing delivery promises.',
-'demand_spike':'The shift lead should review picking capacity and prioritize orders under approved policy.',
+'demand_spike':'The capacity-review task is open. A shift lead can authorize a limited change to picking priority in Decision Queue.',
 'stock_mismatch':'A worker should physically count the stock before updating inventory quantities.',
 'courier_delay':'Dispatch should validate the delay before contacting customers or changing delivery promises.',
 'power_outage':'Facilities should verify backup power and equipment condition.',
@@ -23,13 +23,17 @@ def build_voice_outcome(event,applied):
     completed=set(applied.get('auto_executed') or [])
     effects=[row for row in operations.get('recent_effects',[]) if row.get('action_id') in completed]
     changes=[change for row in effects for change in (row.get('changes') or [])]
+    approval_kinds={'call','customer_message','stock_transfer','external_chat','supplier_contact',
+                    'substitution','servicenow_ticket','picking_priority_override'}
     pending=[a.get('title','Supervisor review') for a in state.get('proposals',[])
-             if a.get('status')=='proposed' and a.get('kind') in ('call','customer_message','stock_transfer','chat')][:4]
+             if a.get('status')=='proposed' and a.get('kind') in approval_kinds
+             and (not (a.get('payload') or {}).get('source_event')
+                  or (a.get('payload') or {}).get('source_event')==applied.get('event_id'))][:4]
     kind=event.kind
     asset=getattr(event,'equipment_id',None)
     title=EVENTS.get(kind,'Store disruption')+(f' — {asset}' if asset else '')
     count=len(completed)
-    headline=f'{title} recorded. {count} internal sandbox action'+('s' if count!=1 else '')+' completed.'
+    headline=f'{title} recorded. {count} internal demo-store action'+('s' if count!=1 else '')+' completed.'
     if kind=='cold_chain':
         held=metrics.get('held_units',0);flagged=metrics.get('orders_need_review',0)
         headline=(f'{asset or "Chiller"} fault recorded. {held} units currently on digital inspection hold; '
@@ -40,4 +44,6 @@ def build_voice_outcome(event,applied):
             'kind':kind,'title':title,'headline':headline,'auto_executed':count,
             'completed_changes':changes[:8],'pending':pending,'pending_count':len(pending),
             'next_step':NEXT_STEP.get(kind,'The shift lead should review outstanding tasks and approvals.'),
+            'next_destination':'decisions' if pending else 'evidence',
+            'next_destination_label':'Open Decision Queue' if pending else 'View open store tasks',
             'plan_version':applied.get('plan_version'),'synthetic':True}

@@ -318,7 +318,12 @@ def make_app(cfg:Config|None=None):
             # Recheck after reservation: never knowingly execute an old plan revision.
             if reserved['version'] != store.version(reserved['store_id']):
                 raise IntegrationError('Operational context changed after authorization; action aborted')
-            status,outcome=execute(reserved,cfg)
+            if reserved['kind']=='picking_priority_override':
+                # Supervisor-only, internal demo-store operation. Never route to external POS APIs.
+                status,outcome='executed_demo',{'mode':'DEMO_STORE_ONLY',
+                    'message':'Priority change is confined to this demonstration store; no customer promises, employees or external systems were changed.'}
+            else:
+                status,outcome=execute(reserved,cfg)
             # Persistent SANDBOX store effects are real local data mutations, distinct from
             # optional enterprise APIs and phone calls (never implied successful by these).
             effect=engine.world.apply(reserved)

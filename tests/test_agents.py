@@ -116,3 +116,35 @@ def test_policy_never_allows_external_calls_without_supervisor(client):
     assert client.post('/api/actions/'+action['id']+'/approve',json={}).status_code==403
     assert client.post('/api/actions/'+action['id']+'/approve',json={},headers={'X-Supervisor-Token':TOKEN}).status_code==200
     assert client.get('/api/state').json()['operations']['tasks'][-1]['category']=='contact'
+
+
+def test_demand_surge_has_a_real_supervisor_decision_and_verified_demo_store_effect(client):
+    result=intake(client,'demand_spike',affected_orders=65)
+    state=result['state']
+    priority=[x for x in state['proposals'] if x['kind']=='picking_priority_override']
+    assert len(priority)==1
+    action=priority[0]
+    assert action['status']=='proposed'
+    assert PolicyGuardian().tier(action)==2
+    assert all(x.get('priority')!='expedite' for x in state['operations']['orders'])
+    assert client.post('/api/actions/'+action['id']+'/approve',json={}).status_code==403
+    approved=client.post('/api/actions/'+action['id']+'/approve',
+        json={'reason':'Shift lead authorises near-due picks in demo store'},
+        headers={'X-Supervisor-Token':TOKEN})
+    assert approved.status_code==200,approved.text
+    assert approved.json()['action']['status']=='executed_demo'
+    latest=client.get('/api/state').json()
+    assert not any(x['kind']=='picking_priority_override' and x['status']=='proposed' for x in latest['proposals'])
+    expedited=[x for x in latest['operations']['orders'] if x.get('priority')=='expedite']
+    assert 1<=len(expedited)<=5
+    assert all(x['status']=='queued' for x in expedited)
+    assert client.post('/api/actions/'+action['id']+'/approve',
+        json={},headers={'X-Supervisor-Token':TOKEN}).status_code==409
+
+
+def test_policy_rejects_hallucinated_picking_priority_limit():
+    guardian=PolicyGuardian()
+    ctx={'assets':{},'inventory':{}}
+    for qty in (0,6,9999,'5'):
+        with pytest.raises(ValueError,match='Picking priority'):
+            guardian.check({'kind':'picking_priority_override','payload':{'max_orders':qty}},ctx)

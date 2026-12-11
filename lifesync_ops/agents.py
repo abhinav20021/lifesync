@@ -160,12 +160,13 @@ class PolicyGuardian:
               'route_review','workload_review','safety_review','power_review','cross_event_review',
               'continuity_review','chat'}
     TIER1={'internal_priority','internal_task_reassignment'}
+    SUPERVISOR={'picking_priority_override'}
     EXTERNAL={'call','external_chat','supplier_contact','customer_message','substitution','stock_transfer','servicenow_ticket'}
 
     def tier(self,action:dict, external=False)->int:
         kind=action['kind']
         if kind in self.NEVER:return 3
-        if kind in self.EXTERNAL:return 2
+        if kind in self.EXTERNAL or kind in self.SUPERVISOR:return 2
         if kind in self.TIER1:return 1
         if kind in ('chat','ticket') and external:return 2
         if kind in self.INTERNAL:return 0
@@ -179,6 +180,8 @@ class PolicyGuardian:
             if payload['asset']!='POWER-SUPPLY':raise ValueError('Unknown asset')
         if 'sku' in payload and payload['sku'] not in context.get('inventory',{}):
             raise ValueError('Unknown SKU')
+        if kind=='picking_priority_override' and (type(payload.get('max_orders')) is not int or not 1<=payload['max_orders']<=5):
+            raise ValueError('Picking priority limit must be between 1 and 5')
         if 'quantity' in payload and (type(payload['quantity']) is not int or not 0<=payload['quantity']<=500):
             raise ValueError('Quantity outside approved range')
         if 'delay_minutes' in payload and (type(payload['delay_minutes']) is not int or not 0<=payload['delay_minutes']<=1440):

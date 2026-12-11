@@ -162,6 +162,20 @@ class OperationalWorld:
                      'text':p.get('text',action['title']),'source_action':aid,'created_at':t,'delivery':'local_only'}
                 s['notifications'].append(msg)
                 changes.append('Added message to INTERNAL demonstration inbox (not sent to Google Chat)')
+            elif kind=='picking_priority_override':
+                limit=p.get('max_orders',5)
+                if type(limit) is not int or not 1<=limit<=5:
+                    raise ValueError('Invalid picking priority limit')
+                eligible=sorted((order for order in s['orders']
+                                 if order.get('status')=='queued' and not order.get('attention')
+                                 and order.get('priority')!='expedite'),
+                                key=lambda order:(order.get('due_in_minutes',999),order['id']))
+                selected=eligible[:limit]
+                for order in selected:
+                    order['priority']='expedite'
+                    order['priority_source']=aid
+                changes.append(f'Supervisor approved expedited picking priority for {len(selected)} queued demo-store orders; customer delivery promises unchanged')
+                task('Shift lead to monitor the authorised priority queue','workforce','picking')
             elif kind=='internal_priority':
                 task('Review synthetic order picking priority; do not change customer promises','picking_priority','orders')
                 changes.append('Internal picking priority review opened; existing customer order promises unchanged')

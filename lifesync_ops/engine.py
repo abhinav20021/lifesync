@@ -92,7 +92,8 @@ def generate(events):
         elif k=='demand_spike':
             volume=d['affected_orders'];out += [
                 proposal(f'{eid}:workload','workload_review',f'Review picking capacity for +{volume} orders','Validate workload against available staff before recommending overtime or redeployment.','medium',source_event=eid),
-                proposal(f'{eid}:lead','chat','Escalate peak-demand service risk','Make potential queue increase visible to the shift lead.','medium',text=f'Peak-demand report at {STORE_ID}: +{volume} orders. Confirm capacity response.')]
+                proposal(f'{eid}:lead','chat','Escalate peak-demand service risk','Make potential queue increase visible to the shift lead.','medium',text=f'Peak-demand report at {STORE_ID}: +{volume} orders. Confirm capacity response.'),
+                proposal(f'{eid}:priority','picking_priority_override','Approve limited picking-queue prioritisation','Shift lead to confirm capacity and authorise reprioritising up to five queued demo-store orders by their due times. No staff changes, customer messages, or promise changes.','medium',max_orders=5,source_event=eid)]
         elif k=='stock_mismatch':
             sku=d['sku'];out += [
                 proposal(f'{eid}:count','cycle_count',f'Start verified cycle count for {sku}','Shelf count does not match system record; create count task, do not blindly alter stock.','medium',sku=sku,source_event=eid),
