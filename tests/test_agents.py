@@ -148,3 +148,39 @@ def test_policy_rejects_hallucinated_picking_priority_limit():
     for qty in (0,6,9999,'5'):
         with pytest.raises(ValueError,match='Picking priority'):
             guardian.check({'kind':'picking_priority_override','payload':{'max_orders':qty}},ctx)
+
+
+
+@pytest.mark.parametrize('error,expected',[
+    (TimeoutError(), 'timeout'),
+    (type('QuotaError', (Exception,), {'code':429})(), 'quota_or_rate_limit'),
+    (type('AuthError', (Exception,), {'code':401})(), 'authentication_or_access'),
+    (type('AccessError', (Exception,), {'code':403})(), 'authentication_or_access'),
+    (type('ModelError', (Exception,), {'status_code':404})(), 'model_unavailable'),
+    (type('TemporaryError', (Exception,), {'code':503})(), 'provider_unavailable'),
+    (ValueError('invalid structured response'), 'invalid_model_response'),
+    (RuntimeError('internal SDK failure'), 'provider_error'),
+])
+def test_gemini_error_classifier_never_exposes_raw_provider_body(error,expected):
+    from lifesync_ops.agents import classify_gemini_failure
+    assert classify_gemini_failure(error)==expected
+
+
+@pytest.mark.asyncio
+async def test_gemini_failure_reason_is_recorded_in_trace_without_key(tmp_path):
+    from lifesync_ops.agents import SpecialistAgent, AgentSpec, TraceBus
+    from lifesync_ops.store import Store
+    from lifesync_ops.operations import initial_state
+
+    class QuotaLimit(Exception):
+        code=429
+    async def provider(spec,context,events):
+        raise QuotaLimit('Sensitive operational content or API key should not be logged')
+    store=Store(str(tmp_path/'trace-classification.db'))
+    bus=TraceBus(store)
+    agent=SpecialistAgent(AgentSpec('Workforce','inspect staffing',frozenset({'staff'})),mock=provider)
+    finding=await agent.run(initial_state(),[],bus,'run_safe_failure')
+    assert finding.source=='rules_fallback'
+    event=next(x for x in bus.history(run_id='run_safe_failure') if x['phase']=='fallback')
+    assert event['payload']['reason']=='quota_or_rate_limit'
+    assert 'Sensitive operational content' not in str(event)

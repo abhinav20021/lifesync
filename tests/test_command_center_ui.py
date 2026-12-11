@@ -210,3 +210,20 @@ def test_unified_composer_preserves_voice_safety_tools_and_backend(tmp_path):
         kinds=tools()[0]['function_declarations'][0]['parameters']['properties']['kind']['enum']
         for kind in ('receiving_shortage','pick_face_empty','near_expiry_batch','rider_handoff_delay','peak_staff_gap'):
             assert kind in kinds
+
+
+
+def test_agent_cards_explain_gemini_failures_without_leaking_raw_backend_labels(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'gemini-diagnostics.db')))) as client:
+        html=client.get('/').text
+        js=client.get('/static/command-center.js').text
+        assert 'gemini-reasons-1' in html
+        assert 'function geminiFailureLabel(reason)' in js
+        assert 'Gemini request timed out' in js
+        assert 'Gemini usage or rate limit reached' in js
+        assert 'Gemini API access rejected' in js
+        assert 'Gemini model not available for this key' in js
+        assert 'Gemini service temporarily unavailable' in js
+        assert "evt.phase==='fallback'" in js
+        assert "geminiFailureLabel(x.failureReason)" in js
+        assert 'id="agent-run-findings"' in html
