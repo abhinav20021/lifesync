@@ -131,3 +131,26 @@ def test_report_page_redesign_avoids_plan_version_and_moves_microphone_settings(
         assert '#view-report #voice-health-panel .voice-support-content' in css
         assert 'data-workspace="overview"' in page
         assert 'data-workspace="decisions"' in page
+
+
+
+def test_no_plan_version_widgets_or_raw_agent_sources_are_shown(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'live-assessments.db')))) as client:
+        page=client.get('/').text
+        js=client.get('/static/command-center.js').text
+        css=client.get('/static/command-center.css').text
+        assert 'PLAN VERSION' not in page
+        assert 'id="plan-version"' not in page
+        assert 'id="plan-source"' not in page
+        assert 'v0 → v0' not in page
+        assert "Plan v"+chr(36)+"{" not in js
+        assert "$('plan-version')" not in js
+        assert "$('plan-source')" not in js
+        assert 'function analysisSourceLabel(source)' in js
+        assert 'Policy analysis · Gemini unavailable' in js
+        assert 'Policy-based analysis' in js
+        assert 'Gemini analysis' in js
+        assert "agentResults[a.id].source||'rules'" not in js
+        assert '.plan-version{' not in css
+        assert 'function renderCoordination(' in js
+        assert 'id="plan-diff"' in page

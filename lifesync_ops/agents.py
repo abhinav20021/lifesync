@@ -136,7 +136,7 @@ class SpecialistAgent:
             reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
             if not relevant and reports:
                 short=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in reports)
-                return Finding(agent=name,summary=f'{short} reported inbound units require physical recount; accepted inventory unchanged',
+                return Finding(agent=name,summary=f'{short} reported inbound units require physical recount across {len(reports)} active receiving report(s); accepted inventory unchanged',
                                impacts=['Receiving count verification required'],evidence=['Receiving variance ledger'])
             finding=(f'{count} unheld CHILL-01 units need inspection review' if relevant else 'No reported cold-chain disruption')
             return Finding(agent=name,summary=finding,impacts=['Unverified cold-chain exposure'] if relevant else [],evidence=['Inventory ledger', 'Reported sensor data only'])
@@ -153,7 +153,7 @@ class SpecialistAgent:
             receiving_reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
             if receiving_reports:
                 count=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in receiving_reports)
-                return Finding(agent=name,summary=f'{count} inbound units reported short; supplier follow-up must be verified',
+                return Finding(agent=name,summary=f'{count} inbound units reported short across {len(receiving_reports)} active receiving report(s); supplier follow-up must be verified',
                                impacts=['Receiving variance affects replenishment planning'],evidence=['Receiving records and internal follow-up'])
             return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No inbound exception reported',impacts=['Stock replenishment / receiving variance review'] if relevant else [],evidence=['Reported supplier ETA and receipt ledger'])
         if name=='Dispatch & Delivery':
