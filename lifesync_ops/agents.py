@@ -55,10 +55,10 @@ class AgentSpec:
 
 
 AGENT_SPECS = (
-    AgentSpec('Cold Chain & Inventory', 'Identify stock potentially affected; never assert safety or make a shelf-life guarantee.', frozenset({'inventory', 'assets', 'observations'})),
-    AgentSpec('Order Fulfilment', 'Find linked orders needing review; never modify customer promises.', frozenset({'orders', 'inventory'})),
+    AgentSpec('Cold Chain & Inventory', 'Identify stock potentially affected; never assert safety or make a shelf-life guarantee.', frozenset({'inventory', 'assets', 'observations', 'receiving'})),
+    AgentSpec('Order Fulfilment', 'Find linked orders needing review; never modify customer promises.', frozenset({'orders', 'inventory', 'receiving'})),
     AgentSpec('Workforce', 'Compare reported staffing capacity to workload and identify coverage conflicts.', frozenset({'staff', 'orders'})),
-    AgentSpec('Supplier & Replenishment', 'Identify reported inbound delays and flag unconfirmed ETAs.', frozenset({'inbound', 'inventory'})),
+    AgentSpec('Supplier & Replenishment', 'Identify reported inbound delays and flag unconfirmed ETAs.', frozenset({'inbound', 'inventory', 'receiving'})),
     AgentSpec('Dispatch & Delivery', 'Assess reported route delay and review queue.', frozenset({'deliveries', 'orders'})),
     AgentSpec('Safety & Compliance', 'Escalate evidence gaps and checks without food-safety verdicts.', frozenset({'assets', 'observations'})),
 )
@@ -132,7 +132,12 @@ class SpecialistAgent:
         name=self.spec.name
         if name=='Cold Chain & Inventory':
             count=sum(int(v.get('on_hand',0))-int(v.get('held',0)) for v in context.get('inventory',{}).values() if v.get('zone')=='CHILL-01')
-            relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch','receiving_shortage'})
+            relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch'})
+            receiving=context.get('receiving',[])
+            if not relevant and 'receiving_shortage' in kinds:
+                short=sum(int(x.get('shortfall',0)) for x in receiving)
+                return Finding(agent=name,summary=f'{short} reported inbound units require physical recount; accepted inventory unchanged',
+                               impacts=['Receiving count verification required'],evidence=['Receiving variance ledger'])
             finding=(f'{count} unheld CHILL-01 units need inspection review' if relevant else 'No reported cold-chain disruption')
             return Finding(agent=name,summary=finding,impacts=['Unverified cold-chain exposure'] if relevant else [],evidence=['Inventory ledger', 'Reported sensor data only'])
         if name=='Order Fulfilment':
@@ -145,6 +150,10 @@ class SpecialistAgent:
             return Finding(agent=name,summary=f'{available} reported pickers available',impacts=['Coverage review required'] if relevant else [],evidence=['Reported shift roster'])
         if name=='Supplier & Replenishment':
             relevant=bool(kinds&{'supplier_delay','receiving_shortage'})
+            if 'receiving_shortage' in kinds and context.get('receiving'):
+                count=sum(int(x.get('shortfall',0)) for x in context['receiving'])
+                return Finding(agent=name,summary=f'{count} inbound units reported short; supplier follow-up must be verified',
+                               impacts=['Receiving variance affects replenishment planning'],evidence=['Receiving records and internal follow-up'])
             return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No inbound exception reported',impacts=['Stock replenishment / receiving variance review'] if relevant else [],evidence=['Reported supplier ETA and receipt ledger'])
         if name=='Dispatch & Delivery':
             relevant=bool(kinds&{'courier_delay','demand_spike'})
@@ -287,7 +296,7 @@ class AgentOrchestrator:
         self.bus.emit(run_id,'Intake','finished',event_id=eid,kind=event.kind)
         snap=self.engine.snapshot();ctx=snap['operations'];ev=snap['active_events']
         self.bus.emit(run_id,'Context','started',event_count=len(ev))
-        self.bus.emit(run_id,'Context','tool_call',tools=['store_twin','orders','shift_roster','inbound','incidents'],read_only=True)
+        self.bus.emit(run_id,'Context','tool_call',tools=['assets','receiving','inventory','orders','staff','inbound','deliveries'],read_only=True)
         self.bus.emit(run_id,'Context','finished',revision=ctx.get('revision'),order_count=len(ctx.get('orders',[])))
         agents=[SpecialistAgent(spec,gemini=self.gemini,mock=self.mock) for spec in AGENT_SPECS]
         findings=await asyncio.gather(*(agent.run(ctx,ev,self.bus,run_id) for agent in agents))
