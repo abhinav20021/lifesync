@@ -6,8 +6,8 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>StorePulse Ops | Event-to-Action Coordination</title>
 <meta content="#13272e" name="theme-color"/>
-<link href="/static/command-center.css?v=five-workflows-2" rel="stylesheet"/>
-<script defer="" src="/static/command-center.js?v=five-workflows-2"></script>
+<link href="/static/command-center.css?v=unified-composer-1" rel="stylesheet"/>
+<script defer="" src="/static/command-center.js?v=unified-composer-1"></script>
 </head>
 <body>
 <div class="app-frame">
@@ -35,33 +35,44 @@
 <div class="voice-live-meter"><span>Input level</span><div class="meter-track"><div id="voice-meter-fill"></div></div><span id="voice-chunks">0 captured · 0 transmitted</span></div>
 <p class="helper" id="voice-source">Selected input: not tested</p>
 <p class="helper" id="voice-test-result">Click Check microphone, speak for four seconds, then listen to the recording. This test is entirely local and does not use Gemini.</p>
-<p class="helper" id="voice-transport">Server audio: not checked</p><p class="helper" id="voice-guidance">Check microphone to verify your browser. Start microphone in Voice &amp; image to test Gemini. Microphone permission is only requested from a button click.</p><p class="voice-problem" hidden="" id="voice-problem" role="alert"></p></div></details></div><section class="panel" id="intake"><div class="section-head"><div><span class="eyebrow">REPORT INPUT</span><h2>Tell StorePulse what changed</h2></div><span class="subtle-label">VOICE · TEXT · EXAMPLES</span></div>
-<div aria-label="Intake method" class="intake-mode" role="tablist"><button aria-selected="true" class="selected" data-intake="voice" type="button">Voice report</button><button aria-selected="false" data-intake="report" type="button">Type report</button><button aria-selected="false" data-intake="replay" type="button">Examples</button></div>
-<div class="intake-content" data-panel="replay" hidden>
-<div class="intake-highlight"><div class="intake-highlight-icon">↳</div><div><strong>Five store events. One shared context.</strong><p>Each event updates receiving, inventory, fulfilment, quality, dispatch or workforce records as appropriate. No external retailer systems are changed.</p></div></div>
-<div class="single-replay">
-  <label class="line-label" for="event-preset">CHOOSE AN OPERATIONAL EVENT</label>
-  <div class="replay-form">
-    <select aria-label="Select one of the five connected store scenarios" id="event-preset">
-      <option value="receiving_shortage">01 · Inbound delivery shortage</option>
-      <option value="pick_face_empty">02 · Empty picking shelf</option>
-      <option value="near_expiry_batch">03 · Near-expiry batch</option>
-      <option value="rider_handoff_delay">04 · Packed order awaiting rider</option>
-      <option value="peak_staff_gap">05 · Demand surge + picker absent</option>
-    </select><button class="btn primary" id="run-single" type="button">Coordinate event</button>
+<p class="helper" id="voice-transport">Server audio: not checked</p><p class="helper" id="voice-guidance">Check microphone to verify your browser. Start microphone in Voice &amp; image to test Gemini. Microphone permission is only requested from a button click.</p><p class="voice-problem" hidden="" id="voice-problem" role="alert"></p></div></details></div><section class="panel" id="intake"><div class="section-head"><div><span class="eyebrow">REPORT INPUT</span><h2>One report. Every next action coordinated.</h2></div><span class="subtle-label">VOICE + TEXT · ONE WORKFLOW</span></div>
+
+<div class="unified-report" id="unified-report">
+  <div class="report-composer">
+    <label class="report-composer-label" for="natural-report">What happened in your store?</label>
+    <textarea id="natural-report" rows="5" placeholder="Describe what changed, including products, quantities or order IDs if known. For example: DAIRY-07 delivery lo 100 milk packets ravali, 70 matrame vachayi."></textarea>
+    <div class="composer-action-bar">
+      <div class="composer-voice-actions">
+        <button class="btn secondary composer-mic" id="mic" type="button" aria-label="Start voice report">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>
+          </svg><span id="mic-label">Speak report</span>
+        </button>
+        <span class="composer-voice-status" id="voice-status" aria-live="polite">Voice available</span>
+      </div>
+      <button class="btn primary composer-submit" id="submit-natural" type="button">Coordinate report <span aria-hidden="true">↗</span></button>
+    </div>
+    <p class="composer-hint" id="nlp-availability">Speak naturally in Telugu, Hindi or English, or type your report. StorePulse will verify critical details.</p>
   </div>
-  <p class="helper">The coordination stream and Store Records will show the changes actually written after policy checks.</p>
-</div>
-<div class="linked-test">
-  <strong>Cross-event test</strong>
-  <p>Receiving shortage → empty shelf → increased demand with a picker absent. StorePulse keeps earlier facts when planning the next response.</p>
-  <button class="btn secondary" id="run-cascade" type="button">Run linked shift scenario <span>↗</span></button>
-</div>
-</div>
-<div class="intake-content" data-panel="report" hidden=""><label for="natural-report">Frontline report</label><textarea id="natural-report" placeholder="e.g. Anna, DAIRY-07 delivery lo 100 MILK-1L packets ravali, 70 matrame vachayi." rows="3"></textarea><div class="inline-action"><span id="nlp-availability">Gemini text extraction needs a server-side key.</span><button class="btn primary" id="submit-natural" type="button">Interpret &amp; coordinate</button></div></div>
-<div class="intake-content" data-panel="voice"><div class="voice-controls"><button class="btn primary" id="mic" type="button">Start microphone</button><button class="btn secondary" disabled="" id="finish-voice" type="button">Finish report</button><span id="voice-status">Checking availability…</span></div><div class="voice-flow"><span class="active">1 · Speak</span><span>2 · Understand</span><span>3 · Coordinate</span><span>4 · Next steps</span></div>
-<div aria-live="polite" class="transcript" id="transcript"><p class="voice-empty">Describe the disruption in one sentence. StorePulse will coordinate approved internal work and explain the next step.</p></div>
-<section class="voice-result" id="voice-result" hidden aria-live="polite" aria-label="Recorded response">
+  <div class="voice-session" id="voice-session" hidden aria-label="Live voice conversation">
+    <div class="voice-session-header">
+      <div><span class="eyebrow">LIVE CONVERSATION</span><strong>StorePulse is listening</strong></div>
+      <button class="btn secondary small" disabled id="finish-voice" type="button">Finish report</button>
+    </div>
+    <div class="voice-flow"><span class="active">1 · Speak</span><span>2 · Understand</span><span>3 · Coordinate</span><span>4 · Next steps</span></div>
+    <div aria-live="polite" class="transcript" id="transcript"><p class="voice-empty">Explain the event as you would to your shift lead. StorePulse will ask only for missing details.</p></div>
+  </div>
+  <details class="report-attachment">
+    <summary><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.5 20a5 5 0 0 1-7.07-7.07L14.5 3.9a3.5 3.5 0 0 1 4.95 4.95L10.4 17.9a2 2 0 0 1-2.83-2.83L15 7.64"/></svg> Attach a photo <span>(optional)</span></summary>
+    <div class="vision-controls">
+      <label for="photo-file">Equipment, stock or safety photo</label>
+      <div class="replay-form"><input accept="image/png,image/jpeg,image/webp" id="photo-file" type="file"/>
+        <button class="btn secondary" id="vision-btn" type="button">Analyze photo</button>
+      </div>
+      <span class="helper">Maximum 1 MB. A photo provides evidence, not a safety verdict.</span>
+    </div>
+  </details>
+  <section class="voice-result" id="voice-result" hidden aria-live="polite" aria-label="Recorded response">
 <div class="voice-result-head">
   <div class="voice-result-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 8v9l9 5 9-5V8M12 13v9"/></svg></div>
   <div class="voice-result-copy"><span class="eyebrow">EVENT RECORDED · INTERNAL UPDATES</span>
@@ -80,7 +91,8 @@
   </div>
 </div>
 <div class="voice-result-actions"><button id="voice-read-result" class="btn secondary" type="button">Read next steps aloud</button><button id="voice-result-decisions" class="btn primary" type="button">Review next steps</button></div>
-</section><div class="vision-controls"><label for="photo-file">Attach chiller display / damage / spill photo</label><div class="replay-form"><input accept="image/png,image/jpeg,image/webp" id="photo-file" type="file"/><button class="btn secondary" id="vision-btn" type="button">Analyze photo</button></div><span class="helper">Maximum 1 MB. A photo is evidence, not a food-safety verdict.</span></div></div>
+</section>
+</div>
 </section>
 <section class="panel coordination-panel" id="coordination-panel" aria-label="Live cross-team coordination">
   <div class="section-head"><div>
@@ -88,7 +100,7 @@
     <h2>Cross-team coordination</h2>
     <p class="panel-description">One report. Each related department receives a verified update or a review task.</p>
   </div><span class="pill neutral" id="coordination-state" role="status">Waiting for event</span></div>
-  <div class="coordination-summary" id="coordination-summary">Speak, type or select an event to see its operational consequences.</div>
+  <div class="coordination-summary" id="coordination-summary">Describe the event by voice or text to see its operational consequences.</div>
   <div class="coordination-metrics" id="coordination-metrics" aria-label="Cross-department changes"></div>
   <div class="coordination-steps" id="coordination-steps" aria-live="polite">
     <div class="empty-block">No event processed yet. The steps will come from live agent execution and stored action results.</div>
