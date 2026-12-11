@@ -233,6 +233,35 @@ class GeminiStructured:
         return await asyncio.to_thread(invoke)
 
 
+ACTION_DEPARTMENTS={
+    'receipt_variance':'Receiving',
+    'receipt_recount':'Inventory',
+    'order_review':'Fulfilment',
+    'supplier_followup_draft':'Replenishment',
+    'receipt_supervisor_ack':'Supervisor',
+    'stock_review':'Replenishment',
+    'replenishment_review':'Replenishment',
+    'inventory_hold':'Inventory',
+    'cycle_count':'Inventory',
+    'workload_review':'Workforce',
+    'staffing_review':'Workforce',
+    'coverage_review':'Workforce',
+    'dispatch_review':'Dispatch',
+    'route_review':'Dispatch',
+    'call':'Maintenance',
+    'ticket':'Maintenance',
+    'power_review':'Facilities',
+    'safety_review':'Safety',
+    'quality_review':'Quality',
+    'chat':'Operations',
+    'continuity_review':'Supervisor',
+    'cross_event_review':'Supervisor',
+    'picking_priority_override':'Supervisor',
+}
+def department_for_action(kind):
+    return ACTION_DEPARTMENTS.get(kind,'Operations')
+
+
 class AgentOrchestrator:
     def __init__(self, engine, bus, cfg, mock=None):
         self.engine=engine;self.bus=bus;self.cfg=cfg;self.guardian=PolicyGuardian();self.mock=mock
@@ -287,29 +316,54 @@ class AgentOrchestrator:
         self.bus.emit(run_id,'Critic','finished',critique=critic.model_dump())
         self.bus.emit(run_id,'Policy Guardian','started',actions=len(proposed))
         executed=[];blocked=[]
+        self.bus.emit(run_id,'Coordination','overview',event_id=eid,plan_version=snap['version'],total=len(proposed))
+        for a in proposed:
+            self.bus.emit(run_id,'Coordination','queued',action_id=a['id'],
+                          department=department_for_action(a['kind']),title=a['title'],
+                          kind=a['kind'],event_id=eid)
         for a in proposed:
             try:tier=self.guardian.check(a,ctx,self.cfg.external)
             except ValueError as exc:
                 blocked.append({'id':a['id'],'reason':str(exc)})
+                self.bus.emit(run_id,'Coordination','failed',action_id=a['id'],
+                              department=department_for_action(a['kind']),title=a['title'],reason=str(exc))
                 self.bus.emit(run_id,'Policy Guardian','error',action=a['id'],reason=str(exc));continue
             self.bus.emit(run_id,'Policy Guardian','finding',action=a['id'],tier=tier,decision=('auto_internal' if tier<=1 else 'await_supervisor' if tier==2 else 'human_only'))
-            if tier not in (0,1):continue
+            if tier not in (0,1):
+                self.bus.emit(run_id,'Coordination','approval_required' if tier==2 else 'human_only',
+                              action_id=a['id'],department=department_for_action(a['kind']),
+                              title=a['title'],tier=tier)
+                continue
             if critic.unsafe:
                 blocked.append({'id':a['id'],'reason':'Critic risk: internal automatic action paused for human review'})
+                self.bus.emit(run_id,'Coordination','review_required',action_id=a['id'],
+                              department=department_for_action(a['kind']),title=a['title'],
+                              reason='Safety review requested')
                 self.bus.emit(run_id,'Policy Guardian','error',action=a['id'],reason='Critic unsafe; paused')
                 continue
             try:
+                self.bus.emit(run_id,'Coordination','executing',action_id=a['id'],
+                              department=department_for_action(a['kind']),title=a['title'],tier=tier)
                 reserved=self.engine.db.reserve_system(a['id'],tier)
                 effect=self.engine.world.apply(reserved,run_id=run_id,undo_seconds=10 if tier==1 else 5)
                 self.engine.db.finish(a['id'],'executed_demo',{'mode':'SANDBOX_ONLY','sandbox_effect':effect,'executed_by':'Policy Guardian','tier':tier})
                 executed.append(a['id'])
+                self.bus.emit(run_id,'Coordination','applied',action_id=a['id'],
+                              department=department_for_action(a['kind']),title=a['title'],
+                              tier=tier,changes=effect.get('changes',[]),revision=self.engine.world.snapshot().get('revision'))
                 self.bus.emit(run_id,'Policy Guardian','action',action=a['id'],tier=tier,changes=effect['changes'],actor='Policy Guardian')
             except Exception as exc:
                 log.exception('Internal execution failed')
                 try:self.engine.db.finish(a['id'],'failed',{'reason':str(exc)[:180]})
                 except ValueError:pass
                 blocked.append({'id':a['id'],'reason':type(exc).__name__})
+                self.bus.emit(run_id,'Coordination','failed',action_id=a['id'],
+                              department=department_for_action(a['kind']),title=a['title'],
+                              reason=type(exc).__name__)
         self.bus.emit(run_id,'Policy Guardian','finished',auto_executed=len(executed),blocked=len(blocked))
+        self.bus.emit(run_id,'Coordination','finished',event_id=eid,applied=len(executed),
+                      pending=sum(self.guardian.tier(x,self.cfg.external)==2 for x in proposed),
+                      blocked=len(blocked))
         self.bus.emit(run_id,'Comms','finished',message='External notifications are only drafted until authorized')
         self.bus.emit(run_id,'Follow-up','finished',pending_approvals=sum(self.guardian.tier(x,self.cfg.external)==2 for x in proposed))
         return {'run_id':run_id,'event_id':eid,'plan_version':snap['version'],'findings':[f.model_dump() for f in findings],
