@@ -119,6 +119,19 @@ async function approve(id){if(!sessionStorage.getItem('lifesync_supervisor')){do
  try{const r=await api('/api/actions/'+encodeURIComponent(id)+'/approve','POST',{reason:'Authorized by on-duty supervisor'},true);if(r.plan)render(r.plan);else await refresh();notice('Decision recorded. Review the execution ledger for verified effects.');}catch(e){notice(e.message,true);await refresh()}}
 async function resolveEvent(id){if(!window.confirm('Mark this reported event resolved? Existing inventory holds and tasks will NOT be reversed automatically.'))return;try{const r=await api('/api/events/'+encodeURIComponent(id)+'/resolve','POST',{},true);render(r);notice('Report resolved. The action plan was recalculated; previously committed effects remain for review.');}catch(e){notice(e.message,true)}}
 async function resetStore(){if(!window.confirm('Reset all workspace event records, inventory holds, tasks and audit history? This cannot be undone.'))return;try{const r=await api('/api/demo/reset','POST',{},true);activeRun='';traceEvents=[];coordinationEventId=null;coordinationShownEvents=[];coordinationPendingEvents=[];clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;coordinationBusy=false;currentDiff=null;agentResults={};render(r.state);renderAgents();renderTrace();renderDiff();notice('Workspace records reset. External systems were not contacted.')}catch(e){notice(e.message,true)}}
+function geminiFailureLabel(reason){
+ const labels={
+   timeout:'Gemini request timed out',
+   quota_or_rate_limit:'Gemini usage or rate limit reached',
+   authentication_or_access:'Gemini API access rejected',
+   model_unavailable:'Gemini model not available for this key',
+   provider_unavailable:'Gemini service temporarily unavailable',
+   invalid_model_response:'Gemini returned an invalid structured result',
+   cancelled:'Gemini request was interrupted',
+   provider_error:'Gemini request failed'
+ };
+ return labels[reason]||'Gemini request could not complete';
+}
 function analysisSourceLabel(source){
  if(source==='gemini')return 'Gemini analysis';
  if(source==='rules_fallback')return 'Policy analysis · Gemini unavailable';
@@ -131,11 +144,12 @@ function renderAgents(){
   const working=st==='started'||st==='tool_call';
   const label=st==='finished'||st==='finding'?'Assessment ready':working?'Checking store records':st==='fallback'?'Using verified store policies':'Awaiting report';
   const source=working?'':x.source?analysisSourceLabel(x.source):'';
+  const failure=x.source==='rules_fallback'&&x.failureReason?' · '+geminiFailureLabel(x.failureReason):'';
   const when=x.updatedAt?' · '+fmt(x.updatedAt):'';
-  return `<article class="agent-card ${st==='finished'?'done':working?'working':st==='fallback'?'fallback':''}"><span class="agent-monogram">${a.initial}</span><div class="agent-data"><strong>${safe(a.title)}</strong><small>${safe(label)}${source?' · '+safe(source):''}${safe(when)}</small><p>${safe(x.summary|| (working?'Reading the relevant store records…':'Awaiting the next store event.'))}</p></div></article>`;
+  return `<article class="agent-card ${st==='finished'?'done':working?'working':st==='fallback'?'fallback':''}"><span class="agent-monogram">${a.initial}</span><div class="agent-data"><strong>${safe(a.title)}</strong><small>${safe(label)}${source?' · '+safe(source):''}${failure?safe(failure):''}${safe(when)}</small><p>${safe(x.summary|| (working?'Reading the relevant store records…':'Awaiting the next store event.'))}</p></div></article>`;
  }).join('');
 }
-function renderTrace(){const out=$('trace-stream');out.innerHTML=traceEvents.length?traceEvents.slice(-50).map(e=>{const p=e.payload||{};const detail=e.phase==='finding'?(p.finding?.summary||'Finding recorded')+' · '+analysisSourceLabel(p.finding?.source):e.phase==='tool_call'?'Read: '+(p.tools||[]).join(', '):e.phase==='action'?(p.changes||[]).join('; '):e.phase==='fallback'?'Gemini response unavailable; verified store policy analysis used':e.phase==='plan'?`Response updated: ${p.diff?.added?.length||0} new actions, ${p.diff?.removed?.length||0} superseded, ${p.diff?.changed?.length||0} revised`:(p.reason||p.role||e.phase);return `<div class="trace-line ${safe(e.phase)}"><time>${safe(fmt(e.at))}</time><strong>${safe(e.agent)}</strong><span>${safe(detail||e.phase)}</span></div>`;}).join(''):'No agent executions yet.'; if(!out.hidden)out.scrollTop=out.scrollHeight;}
+function renderTrace(){const out=$('trace-stream');out.innerHTML=traceEvents.length?traceEvents.slice(-50).map(e=>{const p=e.payload||{};const detail=e.phase==='finding'?(p.finding?.summary||'Finding recorded')+' · '+analysisSourceLabel(p.finding?.source):e.phase==='tool_call'?'Read: '+(p.tools||[]).join(', '):e.phase==='action'?(p.changes||[]).join('; '):e.phase==='fallback'?geminiFailureLabel(p.reason)+'; policy-based analysis used':e.phase==='plan'?`Response updated: ${p.diff?.added?.length||0} new actions, ${p.diff?.removed?.length||0} superseded, ${p.diff?.changed?.length||0} revised`:(p.reason||p.role||e.phase);return `<div class="trace-line ${safe(e.phase)}"><time>${safe(fmt(e.at))}</time><strong>${safe(e.agent)}</strong><span>${safe(detail||e.phase)}</span></div>`;}).join(''):'No agent executions yet.'; if(!out.hidden)out.scrollTop=out.scrollHeight;}
 function presentNextCoordinationEvent(){
  coordinationRevealHandle=null;
  const next=coordinationPendingEvents.shift();
@@ -183,7 +197,7 @@ function onTrace(evt,immediate=false){
  traceEvents.push(evt);const p=evt.payload||{};
  if(evt.agent==='Coordination')queueCoordinationEvent(evt,immediate);
  if(evt.agent==='Intake'&&evt.phase==='started')coordinationBusy=true;
- if(AGENTS.some(x=>x.id===evt.agent)){const existing=agentResults[evt.agent]||{};agentResults[evt.agent]={...existing,phase:evt.phase,source:p.finding?.source||p.source||existing.source,summary:p.finding?.summary||existing.summary,updatedAt:evt.at||existing.updatedAt};}
+ if(AGENTS.some(x=>x.id===evt.agent)){const existing=agentResults[evt.agent]||{};agentResults[evt.agent]={...existing,phase:evt.phase,source:p.finding?.source||p.source||existing.source,summary:p.finding?.summary||existing.summary,updatedAt:evt.at||existing.updatedAt,failureReason:evt.phase==='fallback'?(p.reason||'provider_error'):existing.failureReason};}
  if(evt.phase==='plan'&&p.diff){currentDiff={diff:p.diff,version:p.version,conflicts:p.conflicts||[]};renderDiff();}
  renderAgents();renderTrace();renderAgentRunHealth();renderCoordination(state);
  if(evt.phase==='action'||evt.phase==='plan'||(evt.agent==='Coordination'&&evt.phase==='applied')){
@@ -677,7 +691,7 @@ function renderAgentRunHealth(){
  const finish=arr.filter(x=>x.phase==='finished');const fallback=arr.filter(x=>x.phase==='fallback');
  const calls=arr.filter(x=>x.phase==='tool_call');const events=arr.filter(x=>x.phase==='action');
  $('agent-run-health').innerHTML=metricTile('Specialists active',`${agents.size} / ${AGENTS.length}`,'Latest recorded run')+metricTile('Agent results',finish.length,'Finished trace entries')+metricTile('Policy recovery',fallback.length,'Model-unavailable assessments')+metricTile('Read-only tool queries',calls.length,'Execution trace');
- const summaries=AGENTS.filter(a=>agentResults[a.id]?.summary).map(a=>{const x=agentResults[a.id];return contextRow(a.title,`${x.summary} · ${analysisSourceLabel(x.source)}${x.updatedAt?' · '+fmt(x.updatedAt):''}`)});
+ const summaries=AGENTS.filter(a=>agentResults[a.id]?.summary).map(a=>{const x=agentResults[a.id];return contextRow(a.title,`${x.summary} · ${analysisSourceLabel(x.source)}${x.source==='rules_fallback'&&x.failureReason?' · '+geminiFailureLabel(x.failureReason):''}${x.updatedAt?' · '+fmt(x.updatedAt):''}`)});
  $('agent-run-findings').innerHTML=summaries.join('')||'<div class="empty-block">No specialist findings yet. Report an event to observe parallel execution.</div>';
 }
 function bind(){
