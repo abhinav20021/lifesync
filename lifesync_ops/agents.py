@@ -102,6 +102,28 @@ class TraceBus:
     def unsubscribe(self,q): self.subscribers.discard(q)
 
 
+def classify_gemini_failure(exc: BaseException) -> str:
+    """Classify a provider failure without recording prompts, keys, or raw error bodies."""
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return 'timeout'
+    class_name=type(exc).__name__.lower()
+    # The SDK exposes HTTP codes on various exception classes. Never expose its raw response.
+    code=getattr(exc,'code',None)
+    if code is None: code=getattr(exc,'status_code',None)
+    if not isinstance(code,int):
+        import re
+        match=re.search(r'(?<!\\d)(401|403|404|408|429|500|502|503|504)(?!\\d)',str(exc)[:350])
+        code=int(match.group(1)) if match else None
+    if code==429:return 'quota_or_rate_limit'
+    if code in (401,403):return 'authentication_or_access'
+    if code==404:return 'model_unavailable'
+    if code in (408,500,502,503,504):return 'provider_unavailable'
+    if 'validation' in class_name or 'json' in class_name or isinstance(exc,ValueError):
+        return 'invalid_model_response'
+    if isinstance(exc,asyncio.CancelledError):return 'cancelled'
+    return 'provider_error'
+
+
 class SpecialistAgent:
     def __init__(self,spec:AgentSpec, gemini=None, mock=None):
         self.spec=spec;self.gemini=gemini;self.mock=mock
@@ -123,7 +145,10 @@ class SpecialistAgent:
         except (Exception,asyncio.CancelledError) as exc:
             finding=self.fallback(context,events)
             finding.source='rules_fallback';finding.confidence='low'
-            bus.emit(run_id,name,'fallback',reason=type(exc).__name__,finding=finding.model_dump())
+            reason=classify_gemini_failure(exc)
+            bus.emit(run_id,name,'fallback',reason=reason,finding=finding.model_dump())
+            # Do not log raw exception text; upstream bodies can contain user operational data.
+            log.warning('Specialist assessment fallback: agent=%s reason=%s class=%s',name,reason,type(exc).__name__)
         bus.emit(run_id,name,'finished',source=finding.source,confidence=finding.confidence)
         return finding
 
