@@ -142,3 +142,36 @@ def test_receiving_specialists_use_receipt_context_not_unrelated_chiller_alarm(t
         assert "reported inbound units" in findings["Cold Chain & Inventory"]["summary"]
         assert "supplier follow-up" in findings["Supplier & Replenishment"]["summary"]
         assert not any("unheld CHILL-01 units" in f["summary"] for f in result["findings"])
+
+
+def test_voice_transport_is_continuous_and_keeps_pre_connection_speech(tmp_path):
+    with app_client(tmp_path) as client:
+        js=client.get("/static/command-center.js").text
+        html=client.get("/").text
+        assert "voicePreroll.push(e.data)" in js
+        assert "for(const packet of voicePreroll)" in js
+        assert "ws.send(e.data);voiceTransmitted++" in js
+        assert "recentlyActive||lastVoiceLevel" not in js
+        assert "voicePreroll.length>30" in js
+        assert '<details class="panel voice-health-panel" id="voice-health-panel">' in html
+        assert '<details class="panel voice-health-panel id="voice-health-panel">' not in html
+
+
+def test_cross_team_progress_is_one_by_one_with_department_icons(tmp_path):
+    with app_client(tmp_path) as client:
+        js=client.get("/static/command-center.js").text
+        html=client.get("/").text
+        css=client.get("/static/command-center.css").text
+        assert "function presentNextCoordinationEvent()" in js
+        assert "coordinationPendingEvents.shift()" in js
+        assert "setTimeout(presentNextCoordinationEvent,220)" in js
+        assert "coordinationShownEvents.push(next)" in js
+        assert "const entries=coordinationShownEvents" in js
+        assert "StorePulse is checking next actions" in js
+        assert "departmentIcon(step.department)" in js
+        assert "Receiving:" in js and "Inventory:" in js and "Fulfilment:" in js and "Replenishment:" in js
+        assert "function showCoordinationChecking(" in js
+        assert "data-status=" in js and "data-coordination-inspect=" in js
+        assert ".coord-step-index svg" in css
+        assert 'id="coordination-panel"' in html
+        assert 'aria-live="polite"' in html
