@@ -129,6 +129,10 @@ function queueCoordinationEvent(evt,immediate=false){
  }
 }
 function showCoordinationChecking(message='StorePulse is checking store context and next actions…'){
+ if(!coordinationBusy){
+  clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;
+  coordinationShownEvents=[];coordinationPendingEvents=[];
+ }
  coordinationBusy=true;
  const label=$('coordination-state');
  if(label)label.textContent='Checking next actions';
@@ -240,7 +244,10 @@ async function loadRunTrace(runId){
   const r=await api('/api/agents/trace?run_id='+encodeURIComponent(runId)+'&limit=250');
   const events=r.events||[];
   if(activeRun!==runId)return;
-  if(!traceEvents.length||traceEvents[0].run_id!==runId){traceEvents=[];}
+  if(!traceEvents.length||traceEvents[0].run_id!==runId){
+   traceEvents=[];coordinationShownEvents=[];coordinationPendingEvents=[];
+   clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;
+  }
   for(const e of events)onTrace(e);
   renderCoordination(state);
  }catch(e){console.warn('Coordination trace unavailable:',e.message)}
@@ -259,7 +266,12 @@ function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));cons
  $('consequence-map').innerHTML=`<svg viewBox="0 0 575 226" role="img" aria-label="Equipment, stock, orders, workforce, suppliers and delivery dependencies">${edges.map(([a,b])=>{const p=nodes[a],q=nodes[b],on=active[p[0]]&&active[q[0]];return `<path class="graph-edge ${on?'on':''}" d="M ${p[2]} ${p[3]} L ${q[2]} ${q[3]}" />`}).join('')}${nodes.map(([key,name,x,y])=>`<g><rect class="graph-node ${active[key]?'on':''}" x="${x-67}" y="${y-21}" width="134" height="53" rx="9"/><text class="node-name" x="${x}" y="${y+1}" text-anchor="middle">${safe(name)}</text><text class="node-sub" x="${x}" y="${y+17}" text-anchor="middle">${active[key]?'Review impacted':'No report'}</text></g>`).join('')}</svg>`;
 }
 async function processEvent(payload){if(activeSubmit)return;setBusy(true);showCoordinationChecking();try{notice('Starting six parallel specialists and policy-governed coordination…');const result=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(result);return result;}catch(e){notice(e.message,true,false);throw e;}finally{setBusy(false);}}
-function applyResult(r){state=r.state;activeRun=r.run_id;render(state);loadRunTrace(r.run_id);agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
+function applyResult(r){
+ if(activeRun!==r.run_id || (traceEvents.length&&traceEvents[0].run_id!==r.run_id)){
+  traceEvents=[];clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;
+  coordinationShownEvents=[];coordinationPendingEvents=[];coordinationBusy=true;
+ }
+ state=r.state;activeRun=r.run_id;render(state);loadRunTrace(r.run_id);agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
 function startUndo(id){clearInterval(undoInterval);undoRun=id;const banner=$('undo-banner');banner.hidden=false;let left=5;$('undo-seconds').textContent=left;undoInterval=setInterval(()=>{left--;if(left<=0){clearInterval(undoInterval);banner.hidden=true;undoRun=null;}else $('undo-seconds').textContent=left},1000);}
 async function undoLatest(){if(!undoRun)return;try{const r=await api(`/api/agents/${encodeURIComponent(undoRun)}/undo`,'POST',{});clearInterval(undoInterval);$('undo-banner').hidden=true;undoRun=null;render(r.state);notice('Reversible internal changes undone. External actions were not contacted.');}catch(e){notice(e.message,true)}}
 async function runCascade(){if(activeSubmit)return;setBusy(true);try{notice('Running connected store scenarios against current workspace records...');for(const payload of [PRESETS.cold_chain,PRESETS.staff_absence,PRESETS.supplier_delay]){const r=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(r);await new Promise(done=>setTimeout(done,700));}notice('Three reports correlated. Review the new plan, automatic effects and Tier-2 decision queue.');}catch(e){notice(e.message,true,false)}finally{setBusy(false)}}
