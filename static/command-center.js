@@ -65,9 +65,34 @@ function renderDecisions(s){
   const tier=actionTier(a);return `<article class="decision-card"><div class="decision-top"><strong>${safe(a.title)}</strong><span class="tier ${tier===3?'t3':''}">TIER ${tier}</span></div><p>${safe(a.reason)}</p><div class="decision-footer"><span class="status-flag pending">${tier===3?'HUMAN DECISION ONLY':'AWAITING AUTHORIZATION'}</span>${tier===3?'':`<button class="btn small secondary" type="button" data-approve="${safe(a.id)}">Review & approve</button>`}</div></article>`;
  }).join(''):'<div class="empty-block">No supervisor approvals outstanding. Automatic internal effects are shown in the execution ledger.</div>';
 }
-function renderEffects(s){const effects=s.operations?.recent_effects||[];
- $('effects-ledger').innerHTML=effects.length?effects.slice(0,12).map(e=>{
-  const changes=e.changes||[];return `<article class="ledger-item"><header><strong>✓ ${safe(EFFECT_NAMES[e.kind]||words(e.kind))}</strong><time>${safe(fmt(e.at))}</time></header><p>${changes.map(safe).join(' · ')}</p><small>LOCAL TRANSACTION · ${safe(e.action_id)}</small></article>`;
+function ledgerEventName(e){return e?.kind==='receiving_shortage'?'Receiving shortage':e?.kind?(TYPES[e.kind]||words(e.kind)):'Store event';}
+function buildEffectGroups(s){
+ const events=new Map([...(s.event_history||[]),...(s.active_events||[])].map(e=>[e.id,e]));
+ const actions=new Map((s.history||[]).map(a=>[a.id,a]));
+ const groups=new Map();
+ for(const effect of (s.operations?.recent_effects||[])){
+  const action=actions.get(effect.action_id),payload=action?.payload||{};
+  const direct=payload.source_event;
+  const related=[...new Set(Array.isArray(payload.related_events)?payload.related_events.filter(Boolean):[])].sort();
+  const eventKey=String(action?.event_key||'');
+  const id=direct||((related.length===1)?related[0]:null)||(!eventKey.startsWith('combined:')&&eventKey.startsWith('evt_')?eventKey.split(':')[0]:null);
+  const key=id?'event:'+id:related.length?'shared:'+related.join(','):eventKey.startsWith('combined:')?'legacy:'+effect.action_id:'unlinked';
+  if(!groups.has(key))groups.set(key,{key,id,event:events.get(id),related:related.map(x=>({id:x,event:events.get(x)})),kind:id?'event':related.length?'shared':eventKey.startsWith('combined:')?'legacy':'unlinked',effects:[],latest:effect.at});
+  const group=groups.get(key);group.effects.push({...effect,reversed:action?.status==='undone'});
+  if(String(effect.at)>String(group.latest))group.latest=effect.at;
+ }
+ return [...groups.values()].sort((a,b)=>String(b.latest).localeCompare(String(a.latest)));
+}
+function renderEffects(s){
+ const root=$('effects-ledger');const previous=new Map([...root.querySelectorAll('details[data-ledger-group]')].map(el=>[el.dataset.ledgerGroup,el.open]));
+ const groups=buildEffectGroups(s);
+ root.innerHTML=groups.length?groups.map((g,i)=>{
+  const title=g.kind==='event'?ledgerEventName(g.event):g.kind==='shared'?'Cross-event coordination':g.kind==='legacy'?'Cross-event coordination (historical)':'Unlinked historical effects';
+  const count=g.effects.length,undone=g.effects.filter(e=>e.reversed).length;
+  const meta=g.id?'<span class="ledger-event-id">'+safe(g.id)+'</span>':g.kind==='shared'?g.related.map(r=>'<span class="ledger-event-id" title="'+safe(ledgerEventName(r.event))+'">'+safe(r.id)+'</span>').join(''):'<span class="ledger-event-id">Original event link unavailable</span>';
+  const status=g.event?.active===1||g.event?.active===true?'Active':g.event?.active===0||g.event?.active===false?'Resolved / closed':'';
+  const rows=g.effects.slice().reverse().map(e=>`<article class="ledger-item ${e.reversed?'ledger-reversed':''}"><header><strong><span class="ledger-effect-mark" aria-hidden="true">${e.reversed?'↶':'✓'}</span> ${safe(EFFECT_NAMES[e.kind]||words(e.kind))}</strong><time>${safe(fmt(e.at))}</time></header><p>${(e.changes||[]).map(safe).join(' · ')}</p><small>${e.reversed?'REVERSED':'LOCAL TRANSACTION'} · ${safe(e.action_id)}</small></article>`).join('');
+  return `<details class="ledger-event-group" data-ledger-group="${safe(g.key)}" ${(previous.has(g.key)?previous.get(g.key):i===0)?'open':''}><summary><div class="ledger-event-heading"><span class="ledger-event-symbol" aria-hidden="true">↳</span><div><strong>${safe(title)}</strong><div class="ledger-event-meta">${meta}${status?'<span>'+safe(status)+'</span>':''}</div></div></div><div class="ledger-event-right"><span>${count} update${count===1?'':'s'}${undone?' · '+undone+' reversed':''}</span><time>${safe(fmt(g.latest))}</time><span class="ledger-chevron" aria-hidden="true">⌄</span></div></summary><div class="ledger-event-effects">${rows}</div></details>`;
  }).join(''):'<div class="empty-block">No internal updates recorded yet. Report a store event to begin.</div>';
 }
 function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;let rows='';
@@ -334,6 +359,7 @@ function showTypedOutcome(result){
    .filter(x=>actionTier(x)===2||['receipt_supervisor_ack','expiry_supervisor_ack','rider_supervisor_ack'].includes(x.kind))
    .map(x=>x.title).slice(0,3);
  showVoiceOutcome({
+   event_id:result.event_id,
    title:label,
    headline:completed?label+' recorded. '+completed+' internal store update'+(completed===1?' was':'s were')+' completed.':
      label+' recorded. No internal updates have been confirmed yet.',
@@ -394,6 +420,7 @@ function setVoiceFlow(stage){
 function showVoiceOutcome(d){
  voiceOutcome=d;setVoiceFlow(3);const box=$('voice-result');if(!box)return;box.hidden=false;
  $('voice-result-title').textContent=d.title||'Report coordinated';
+ $('voice-result-event-id').textContent=d.event_id||'';$('voice-result-event-id').hidden=!d.event_id;
  $('voice-result-summary').textContent=d.headline||'Report recorded; review the operational changes.';
  $('voice-result-done').textContent=String(d.auto_executed??0)+' internal update'+(Number(d.auto_executed)===1?'':'s')+' recorded';
  $('voice-pending-row').hidden=!d.pending?.length;
