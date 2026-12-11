@@ -15,7 +15,9 @@ def test_command_center_only_feature_workspace(tmp_path):
         assert 'Report store event' in page
         assert 'Store event register' in page
         assert 'Six' not in page or 'specialist' in page.lower() # no fixed demo claim
-        assert 'run-cascade' in page
+        assert 'id="unified-report"' in page
+        assert 'id="natural-report"' in page
+        assert 'id="mic"' in page
         assert 'agent-grid' in page
         assert 'decision-list' in page
         assert 'plan-diff' in page
@@ -156,16 +158,55 @@ def test_no_plan_version_widgets_or_raw_agent_sources_are_shown(tmp_path):
         assert 'id="plan-diff"' in page
 
 
-def test_five_featured_store_events_replace_old_scenario_replay(tmp_path):
-    with TestClient(make_app(Config(db_path=str(tmp_path/'five-menu.db')))) as client:
+def test_single_voice_and_text_composer_with_no_examples(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'unified-report.db')))) as client:
         html=client.get('/').text
         js=client.get('/static/command-center.js').text
-        replay=html.split('data-panel="replay"',1)[1].split('data-panel="report"',1)[0]
-        for key in ['receiving_shortage','pick_face_empty','near_expiry_batch',
-                    'rider_handoff_delay','peak_staff_gap']:
-            assert f'value="{key}"' in replay
-            assert f'{key}:{{kind:' in js
-        assert replay.count('<option value=')==5
-        assert 'Run linked shift scenario' in replay
-        for kind in ['pickfaces','batches','handoffs']:
+        css=client.get('/static/command-center.css').text
+        report=html.split('id="view-report"',1)[1].split('id="view-agents"',1)[0]
+        assert report.count('id="unified-report"')==1
+        assert report.count('id="natural-report"')==1
+        assert report.count('id="mic"')==1
+        assert report.count('id="submit-natural"')==1
+        assert 'id="voice-session"' in report
+        assert 'id="voice-result"' in report
+        assert 'id="coordination-panel"' in report
+        assert 'id="voice-health-panel"' in report
+        assert 'data-panel="replay"' not in report
+        assert 'data-intake=' not in report
+        assert 'role="tablist"' not in report
+        assert 'id="run-cascade"' not in report
+        assert 'id="run-single"' not in report
+        assert 'Examples</button>' not in report
+        assert 'Voice report</button>' not in report
+        assert 'Type report</button>' not in report
+        assert "function showTypedOutcome(result)" in js
+        assert "showTypedOutcome(r);" in js
+        assert "showVoiceOutcome(d)" in js
+        assert "function setMicrophoneLabel(label)" in js
+        assert "if(activeSubmit||socket)return;" in js
+        assert "data-coordination-inspect=" in js
+        assert "#view-report .report-composer" in css
+        for kind in ('pickfaces','batches','handoffs'):
             assert f'data-evidence="{kind}"' in html
+
+
+def test_unified_composer_preserves_voice_safety_tools_and_backend(tmp_path):
+    from lifesync_ops.voice import tools
+    with TestClient(make_app(Config(db_path=str(tmp_path/'unified-controls.db')))) as client:
+        page=client.get('/').text
+        js=client.get('/static/command-center.js').text
+        assert 'id="finish-voice"' in page
+        assert 'id="voice-check"' in page
+        assert 'id="voice-meter-fill"' in page
+        assert 'id="photo-file"' in page
+        assert 'id="vision-btn"' in page
+        assert "d.type==='ready'" in js
+        assert "voicePreroll.push(e.data)" in js
+        assert "for(const packet of voicePreroll)" in js
+        assert "runNatural()" in js
+        assert "showCoordinationChecking(" in js
+        assert "voiceOutcome" in js
+        kinds=tools()[0]['function_declarations'][0]['parameters']['properties']['kind']['enum']
+        for kind in ('receiving_shortage','pick_face_empty','near_expiry_batch','rider_handoff_delay','peak_staff_gap'):
+            assert kind in kinds

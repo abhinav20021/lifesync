@@ -210,3 +210,52 @@
 #view-report .linked-test p{font-size:11px;line-height:1.55;color:#698178;margin:5px 0 11px}
 #view-evidence .evidence-tabs{display:flex;flex-wrap:wrap;gap:5px}
 #view-evidence .evidence-tabs button{flex:0 0 auto}
+
+
+/* StorePulse unified reporting: one input surface for speech and typed reports. */
+#view-report .unified-report{display:flex;flex-direction:column;gap:0}
+#view-report .report-composer{position:relative;border:1px solid #dce8e3;border-radius:13px;background:linear-gradient(155deg,#f9fdfa 0%,#fff 70%);padding:17px 17px 14px}
+#view-report .report-composer-label{display:block;font-size:13px;font-weight:760;color:#21493d;letter-spacing:-.1px;margin-bottom:11px}
+#view-report #natural-report{display:block;width:100%;min-height:145px;border:1px solid #d6e4df;background:#fff;border-radius:11px;resize:vertical;font-size:13px;line-height:1.65;color:#213f38;padding:15px 16px;box-shadow:0 2px 8px rgba(18,76,58,.025);transition:border .17s,box-shadow .17s}
+#view-report #natural-report::placeholder{color:#91a5a0}
+#view-report #natural-report:focus{border-color:#4aa18a;outline:0;box-shadow:0 0 0 3px rgba(41,145,108,.11)}
+#view-report .composer-action-bar{display:flex;gap:14px;align-items:center;justify-content:space-between;margin-top:13px}
+#view-report .composer-voice-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0}
+#view-report .composer-mic{display:inline-flex;justify-content:center;align-items:center;gap:8px;padding:11px 13px;min-height:42px;border:1px solid #cce2d7;background:white;color:#176753;border-radius:10px;white-space:nowrap;font-weight:720;box-shadow:none}
+#view-report .composer-mic svg{flex-shrink:0}
+#view-report .composer-mic:hover:not(:disabled){background:#f0faf5;border-color:#83c9b1}
+#view-report .composer-mic:focus-visible,#view-report .composer-submit:focus-visible{outline:2px solid #2f9980;outline-offset:3px}
+#view-report .composer-voice-status{font-size:11px;color:#738980;line-height:1.4}
+#view-report .composer-submit{min-height:43px;display:inline-flex;align-items:center;justify-content:center;gap:12px;border-radius:10px;padding:10px 16px;font-weight:750;white-space:nowrap}
+#view-report .composer-submit span{font-size:14px}
+#view-report .composer-hint{margin:13px 1px 0;line-height:1.5;color:#6d857d;font-size:11px}
+#view-report .voice-session[hidden]{display:none!important}
+#view-report .voice-session{margin-top:15px;background:#f8fcfa;border:1px solid #d7e7df;border-radius:12px;padding:14px;animation:coordAppear .23s ease-out}
+#view-report .voice-session-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:13px}
+#view-report .voice-session-header>div{display:flex;flex-direction:column;gap:4px}
+#view-report .voice-session-header strong{color:#22584a;font-size:13px}
+#view-report .voice-session-header .eyebrow{font-size:9px;color:#6b9283}
+#view-report .voice-session .voice-flow{margin:0 0 12px}
+#view-report .voice-session .transcript{margin:0;max-height:180px;overflow:auto;min-height:78px;background:white}
+#view-report .report-attachment{border:0;border-bottom:1px solid #e5eeea;margin-top:14px;padding:3px 2px 13px;color:#4c786b}
+#view-report .report-attachment>summary{display:flex;align-items:center;gap:9px;list-style:none;font-size:12px;font-weight:710;cursor:pointer;padding:8px 2px;border-radius:8px;width:fit-content}
+#view-report .report-attachment>summary::-webkit-details-marker{display:none}
+#view-report .report-attachment>summary:hover{color:#14634e}
+#view-report .report-attachment>summary>span{font-weight:450;font-size:11px;color:#90a39d}
+#view-report .report-attachment>summary svg{flex-shrink:0}
+#view-report .report-attachment .vision-controls{margin-top:11px;background:#f8fcf9;border:1px solid #e1ece6;border-radius:10px;padding:12px;border-top:1px solid #e1ece6}
+#view-report .report-attachment .vision-controls label{font-size:11px;color:#59736a}
+#view-report .unified-report .voice-result{margin-top:15px}
+#view-report #intake .section-head{margin-bottom:15px}
+#view-report #intake .subtle-label{color:#82968e}
+@media(max-width:650px){
+ #view-report .report-composer{padding:13px 12px}
+ #view-report #natural-report{min-height:133px;font-size:13px;padding:12px}
+ #view-report .composer-action-bar{align-items:stretch;flex-direction:column}
+ #view-report .composer-submit{width:100%}
+ #view-report .composer-mic{justify-content:center}
+ #view-report .composer-voice-actions{justify-content:space-between}
+ #view-report .voice-session-header{flex-wrap:wrap}
+ #view-report .voice-session-header .btn{width:auto}
+}
+@media(prefers-reduced-motion:reduce){#view-report .voice-session{animation:none}}
