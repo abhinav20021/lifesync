@@ -32,9 +32,35 @@ def initial_state():
             {'id':f'ORD-{i:04d}', 'sku':('MILK-1L' if i%4==0 else 'CURD-500' if i%6==0 else 'BREAD-400' if i%3==0 else 'EGGS-6'),
              'status':('picking' if i%5==0 else 'queued'),'attention':False,'due_in_minutes':12+(i%5)*6}
             for i in range(1,29)
-        ],
-        'receiving': [],'work_orders': [],'tasks': [],'notifications': [],'observations': [],'decisions': [],
+        ] + [
+            {'id':'ORD-0029','sku':'BREAD-400','status':'packed','attention':False,
+             'due_in_minutes':14,'rider_assigned':False,'wait_minutes':0},
+            {'id':'ORD-0030','sku':'MILK-1L','status':'packed','attention':False,
+             'due_in_minutes':18,'rider_assigned':False,'wait_minutes':0}],
+        'receiving': [],
+        'pick_faces':{
+            'MILK-1L':{'location':'CHILL-01/A1','face_units':14,'reserve_units':32,'status':'available'},
+            'CURD-500':{'location':'CHILL-01/A2','face_units':8,'reserve_units':18,'status':'available'},
+            'BREAD-400':{'location':'DRY-A/03','face_units':16,'reserve_units':34,'status':'available'},
+            'EGGS-6':{'location':'SHELF-B/02','face_units':12,'reserve_units':24,'status':'available'},
+            'RICE-5KG':{'location':'DRY-B/01','face_units':9,'reserve_units':18,'status':'available'}},
+        'quality_batches':{
+            'BATCH-MILK-DEC':{'sku':'MILK-1L','quantity':18,'days_until_expiry':2,'status':'available','held_qty':0},
+            'BATCH-CURD-DEC':{'sku':'CURD-500','quantity':12,'days_until_expiry':1,'status':'available','held_qty':0}},
+        'handoff_exceptions':[],'capacity_pressure':[],
+        'work_orders': [],'tasks': [],'notifications': [],'observations': [],'decisions': [],
     }
+
+def upgrade_state(s):
+    """Add new scenario primitives without clearing previously recorded store activity."""
+    template=initial_state()
+    for key in ('pick_faces','quality_batches','handoff_exceptions','capacity_pressure'):
+        s.setdefault(key,template[key])
+    by_id={o.get('id') for o in s.get('orders',[])}
+    for o in template['orders']:
+        if o['id'] in ('ORD-0029','ORD-0030') and o['id'] not in by_id:
+            s.setdefault('orders',[]).append(o)
+    return s
 
 
 class OperationalWorld:
@@ -54,11 +80,17 @@ class OperationalWorld:
             columns={row['name'] for row in db.execute('PRAGMA table_info(ops_effects)')}
             for col,typ in [('run_id','TEXT'),('before_state','TEXT'),('undo_expires','REAL'),('undone','INTEGER NOT NULL DEFAULT 0')]:
                 if col not in columns:db.execute(f'ALTER TABLE ops_effects ADD COLUMN {col} {typ}')
+            row=db.execute('SELECT value FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
+            if row:
+                existing=json.loads(row['value'])
+                upgraded=upgrade_state(existing)
+                if upgraded!=existing or json.dumps(upgraded)!=row['value']:
+                    db.execute('UPDATE ops_world SET value=? WHERE store_id=?',(json.dumps(upgraded),'KONDAPUR-01'))
 
     def snapshot(self):
         with self.store.db() as db:
             row=db.execute('SELECT value,revision FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
-            s=json.loads(row['value']);s['revision']=row['revision']
+            s=upgrade_state(json.loads(row['value']));s['revision']=row['revision']
             s['metrics']=self.metrics(s)
             s['recent_effects']=[{'action_id':r['action_id'], 'at':r['happened_at'], **json.loads(r['effect'])}
                 for r in db.execute('SELECT * FROM ops_effects ORDER BY happened_at DESC LIMIT 18').fetchall()]
@@ -78,6 +110,10 @@ class OperationalWorld:
             'orders_total':len(orders),
             'receiving_short_units':sum(int(r.get('shortfall',0)) for r in s.get('receiving',[]) if r.get('status')!='resolved'),
             'receiving_open':sum(r.get('status')!='resolved' for r in s.get('receiving',[])),
+            'empty_pick_faces':sum(x.get('status')=='reported_empty' for x in s.get('pick_faces',{}).values()),
+            'batches_held':sum(x.get('status')=='inspection_hold' for x in s.get('quality_batches',{}).values()),
+            'packed_handoff_exceptions':sum(o.get('status')=='packed' and o.get('handoff_review') for o in orders),
+            'peak_pressure_reports':len(s.get('capacity_pressure',[])),
         }
 
     def observe(self, event_id, kind, details):
@@ -96,7 +132,7 @@ class OperationalWorld:
             if db.execute('SELECT 1 FROM ops_effects WHERE action_id=?',(aid,)).fetchone():
                 raise ValueError('This approved action already changed the store twin')
             row=db.execute('SELECT value FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
-            previous_state=row['value'];s=json.loads(previous_state);t=now()
+            previous_state=row['value'];s=upgrade_state(json.loads(previous_state));t=now()
             def task(label,category='operations',target='store'):
                 tid='TASK-'+uuid4().hex[:7].upper()
                 s['tasks'].append({'id':tid,'category':category,'target':target,'title':label,'status':'open','created_at':t,'source_action':aid})
@@ -139,6 +175,110 @@ class OperationalWorld:
                 receipt['review_source_action']=aid
                 changes.append('Supervisor acknowledged receiving discrepancy; no stock adjustment or supplier contact')
                 task('Receiving lead to verify counted quantity and reconcile purchase order','receiving',receipt['sku'])
+            elif kind=='pick_face_observation':
+                sku=p['sku'];face=s['pick_faces'].get(sku)
+                if not face:raise ValueError('Unknown picking face')
+                face['status']='reported_empty'
+                face['face_units']=0
+                face['last_reported_at']=t
+                face['source_event']=p.get('source_event')
+                changes.append(f'Recorded {sku} pick face as reported empty at {face["location"]}; accepted stock remains unchanged')
+            elif kind=='pick_face_replenishment':
+                sku=p['sku'];face=s['pick_faces'][sku]
+                available=max(0,int(face.get('reserve_units',0)))
+                face['verification']='pending_physical_check'
+                if available:
+                    task(f'Verify {available} reserve units for {sku} and refill {face["location"]} after confirmation','replenishment',sku)
+                    changes.append(f'Reserved-location check created for {sku}: {available} recorded reserve units, not physically transferred')
+                else:
+                    task(f'Escalate {sku} pick-face shortage with no recorded reserve','replenishment',sku)
+                    changes.append(f'Escalated {sku}: no eligible reserve units in current store record')
+            elif kind=='pick_face_order_review':
+                sku=p['sku'];orders=[x for x in s['orders'] if x['sku']==sku and x['status'] in ('queued','picking')]
+                for order in orders:order['attention']=True
+                changes.append(f'Flagged {len(orders)} queued or picking {sku} orders for item-location review; none cancelled')
+                task(f'Picker to verify location and order availability for {sku}','orders',sku)
+            elif kind=='pick_face_internal_notice':
+                face=s['pick_faces'][p['sku']]
+                s['notifications'].append({'id':'NOTE-'+uuid4().hex[:7].upper(),'channel':'internal_replenishment',
+                  'text':f'Picker reported {p["sku"]} pick face empty at {face["location"]}; check reserve and count',
+                  'delivery':'internal_only','source_action':aid,'created_at':t})
+                changes.append('Created internal picking-to-replenishment alert; no external notification sent')
+            elif kind=='expiry_batch_hold':
+                batch=s['quality_batches'].get(p['batch_id'])
+                if not batch or batch['sku']!=p['sku']:raise ValueError('Batch and SKU mismatch')
+                qty=int(batch['quantity'])
+                inventory=s['inventory'][p['sku']]
+                hold=min(qty,max(0,inventory['on_hand']-inventory['held']))
+                inventory['held']+=hold
+                batch['held_qty']=min(qty,int(batch.get('held_qty',0))+hold)
+                batch['status']='inspection_hold';batch['reported_days_until_expiry']=p['days_until_expiry']
+                batch['source_event']=p.get('source_event')
+                changes.append(f'Placed batch {p["batch_id"]} under digital quality inspection hold; {hold} additional units withheld from picking')
+                task(f'Qualified quality checker to inspect expiry/condition for {p["batch_id"]}','quality',p['batch_id'])
+            elif kind=='expiry_order_review':
+                sku=p['sku']
+                potential=[x for x in s['orders'] if x['sku']==sku and x['status'] in ('queued','picking')]
+                for order in potential:order['attention']=True
+                changes.append(f'Flagged {len(potential)} {sku} orders for potential batch-exposure review; individual batch association unverified')
+                task(f'Check pending {sku} orders against eligible batches; do not substitute automatically','orders',sku)
+            elif kind=='expiry_rotation_task':
+                sku=p['sku']
+                task(f'Inspect FEFO rotation for {sku} and recalculate pickable stock after quality review','inventory',sku)
+                changes.append('Created FEFO/availability review; no physical stock moved')
+            elif kind=='expiry_supervisor_ack':
+                batch=s['quality_batches'].get(p['batch_id'])
+                if not batch or batch['status']!='inspection_hold':raise ValueError('Quality hold required before acknowledgement')
+                batch['supervisor_review']='acknowledged_inspection_pending'
+                batch['reviewed_at']=t
+                changes.append('Supervisor acknowledged quality inspection ownership; stock remains held and not certified safe')
+            elif kind=='rider_wait_record':
+                order=next((x for x in s['orders'] if x['id']==p['order_id']),None)
+                if not order or order['status']!='packed':raise ValueError('Packed order not found for handoff')
+                wait=int(p['wait_minutes'])
+                order['wait_minutes']=max(int(order.get('wait_minutes',0)),wait)
+                order['handoff_review']=True
+                s['handoff_exceptions'].append({'order_id':p['order_id'],'wait_minutes':wait,
+                    'status':'reported_pending_dispatch_review','source_event':p.get('source_event'),'created_at':t})
+                changes.append(f'Recorded {p["order_id"]} packed and waiting {wait} minutes; rider assignment unverified')
+            elif kind=='rider_dispatch_review':
+                task(f'Check rider availability and packed-order handoff for {p["order_id"]}','dispatch',p['order_id'])
+                changes.append('Opened dispatch desk coordination task; no rider reassigned')
+            elif kind=='rider_order_review':
+                order=next((x for x in s['orders'] if x['id']==p['order_id']),None)
+                if not order:raise ValueError('Order missing for handoff review')
+                order['attention']=True
+                changes.append(f'Flagged packed order {order["id"]} for delay review; customer ETA unchanged')
+            elif kind=='rider_handoff_draft':
+                s['notifications'].append({'id':'NOTE-'+uuid4().hex[:7].upper(),'channel':'dispatch_internal',
+                    'text':f'Follow up rider handoff for packed {p["order_id"]}; confirm rider availability and ETA',
+                    'delivery':'internal_draft_only','source_action':aid,'created_at':t})
+                changes.append('Prepared dispatch internal handoff note; no driver or customer contacted')
+            elif kind=='rider_supervisor_ack':
+                found=next((x for x in reversed(s['handoff_exceptions']) if x['source_event']==p.get('source_event')),None)
+                if not found:raise ValueError('Handoff exception must be recorded before acknowledgement')
+                found['status']='supervisor_acknowledged_dispatch_pending'
+                found['reviewed_at']=t
+                changes.append('Supervisor acknowledged the rider handoff exception; no assignment or delivery promise changed')
+            elif kind=='capacity_pressure_record':
+                staff=s['staff'];available=max(0,int(staff.get('pickers_scheduled',0))-int(staff.get('pickers_reported_absent',0)))
+                extra=int(p['affected_orders'])
+                if extra<=0:raise ValueError('Invalid peak-demand report')
+                queued=sum(o['status'] in ('queued','picking') for o in s['orders'])
+                s['capacity_pressure'].append({'source_event':p.get('source_event'),
+                     'reported_extra_orders':extra,'pickers_available':available,
+                     'existing_open_orders':queued,'created_at':t,'status':'capacity_review_open'})
+                changes.append(f'Workforce capacity report: {extra} additional orders reported, {available} available pickers, {queued} recorded open orders')
+                task('Shift lead to compare reported surge with picker and packer capacity','workforce','picking')
+            elif kind=='capacity_order_review':
+                affected=sorted((o for o in s['orders'] if o['status'] in ('queued','picking')),
+                                key=lambda x:(x.get('due_in_minutes',999),x['id']))
+                n=0
+                for order in affected:
+                    if order.get('due_in_minutes',999)<=24 and not order['attention']:
+                        order['attention']=True;n+=1
+                changes.append(f'Flagged {n} time-sensitive queued/picking orders for capacity review; no delivery promises changed')
+                task('Review urgent pick-and-pack queue during reported staffing shortage','orders','peak_queue')
             elif kind=='ticket':
                 wid='WO-'+uuid4().hex[:7].upper()
                 s['work_orders'].append({'id':wid,'title':action['title'],'status':'open','asset':p.get('asset'),
