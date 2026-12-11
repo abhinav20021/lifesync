@@ -46,3 +46,18 @@ def test_private_preview_login_css_remains_public(tmp_path):
         assert 'From one report to a coordinated response' in page.text
         assert client.get('/static/login.css').status_code == 200
         assert client.get('/static/command-center.js').status_code == 401
+
+
+def test_rollback_is_not_a_global_dashboard_banner(tmp_path):
+    """Only a recent auto-applied action may offer reversal, in Decisions."""
+    app = make_app(Config(db_path=str(tmp_path/'undo-layout.db')))
+    with TestClient(app) as client:
+        page = client.get('/').text
+        assert page.count('id="undo-banner"') == 1
+        assert page.index('id="view-decisions"') < page.index('id="undo-banner"') < page.index('id="decision-list"')
+        assert 'Just applied' not in page
+        css = client.get('/static/command-center.css').text
+        assert '#undo-banner[hidden]{display:none!important}' in css
+        js = client.get('/static/command-center.js').text
+        assert 'if(r.auto_executed?.length)startUndo(r.run_id)' in js
+        assert 'if(d.run_id&&Number(d.auto_executed)>0)startUndo(d.run_id)' in js

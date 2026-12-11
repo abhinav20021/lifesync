@@ -93,3 +93,7 @@
 .voice-support-content{border-top:1px solid #e1e9eb;margin-top:15px;padding-top:13px}
 .voice-health-panel:not([open]){padding:12px 18px}
 .voice-check-grid[hidden]{display:none!important}
+
+/* Rollback belongs to the supervisor decision view only. Respect the hidden state. */
+#undo-banner[hidden]{display:none!important}
+#view-decisions .undo-banner{margin:0 0 15px;padding:9px 12px;background:#f5faf8;border-color:#d6e6df;color:#365a50;font-size:12px}
