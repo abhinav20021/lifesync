@@ -19,6 +19,7 @@ class Config:
     cloud_location: str = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
     live_model: str = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
     text_model: str = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.8-flash")
+    agents_use_gemini: bool = enabled("AGENTS_USE_GEMINI")
     external: bool = enabled("ENABLE_EXTERNAL_ACTIONS")
     snow_url: str = os.getenv("SERVICENOW_URL", "").rstrip("/")
     snow_user: str = os.getenv("SERVICENOW_USER", "")

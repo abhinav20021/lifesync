@@ -125,6 +125,27 @@ class Store:
             self.audit(c,"action.approved",id,f"by={by}, version={v}")
         return self.action(id)
 
+    def reserve_system(self, id, tier):
+        """Only reversible local tier-0/1 actions may bypass a human approval token."""
+        if tier not in (0,1): raise ValueError('System is not authorized for this tier')
+        from .agents import PolicyGuardian
+        guardian=PolicyGuardian()
+        with self.db() as c:
+            row=c.execute('SELECT * FROM actions WHERE id=?',(id,)).fetchone()
+            if not row: raise ValueError('Unknown action')
+            from .operations import initial_state
+            context={'assets':initial_state()['assets'],'inventory':initial_state()['inventory']}
+            obj=self._parse(row)
+            if guardian.check(obj,context,external=False)!=tier:
+                raise ValueError('Policy rejected system action')
+            current=c.execute('SELECT version FROM metadata WHERE store_id=?',(row['store_id'],)).fetchone()[0]
+            if current!=row['version'] or row['status']!='proposed':
+                raise ValueError('Stale or already handled action')
+            c.execute('UPDATE actions SET status=?,approved_by=?,approved_at=? WHERE id=? AND status=?',
+                      ('executing','Policy Guardian',now(),id,'proposed'))
+            self.audit(c,'action.system_approved',id,f'tier={tier}, internal sandbox only')
+        return self.action(id)
+
     def finish(self, id, status, outcome):
         if status not in {'executed_real','executed_demo','failed','awaiting_confirmation'}:
             raise ValueError("Unexpected status")
@@ -147,6 +168,17 @@ class Store:
         with self.db() as c:
             return [dict(row) for row in c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
 
+    def dismiss_event_after_undo(self, event_id):
+        """Correct a recent machine-interpreted report without claiming a supervisor resolved it."""
+        with self.db() as c:
+            row=c.execute('SELECT store_id,active FROM events WHERE id=?',(event_id,)).fetchone()
+            if not row or not row['active']:raise ValueError('Event no longer active')
+            c.execute('UPDATE events SET active=0 WHERE id=?',(event_id,))
+            c.execute('UPDATE metadata SET version=version+1 WHERE store_id=?',(row['store_id'],))
+            c.execute('UPDATE actions SET status=? WHERE store_id=? AND status=?',('superseded',row['store_id'],'proposed'))
+            self.audit(c,'event.corrected',event_id,'Operator corrected report within undo window')
+        return row['store_id']
+
     def reset_demo(self):
         """Explicit supervisor action: clear synthetic store pilot state, never real integrations."""
         from .operations import initial_state
@@ -155,6 +187,7 @@ class Store:
             c.execute('DELETE FROM actions')
             c.execute('DELETE FROM audit')
             c.execute('DELETE FROM ops_effects')
+            c.execute('DELETE FROM agent_trace')
             c.execute('UPDATE metadata SET version=0 WHERE store_id=?',('KONDAPUR-01',))
             c.execute('UPDATE ops_world SET value=?, revision=0 WHERE store_id=?',
                       (json.dumps(initial_state()),'KONDAPUR-01'))

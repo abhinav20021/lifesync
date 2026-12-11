@@ -1,4 +1,4 @@
-"""Browser microphone PCM -> Gemini native Live audio; tools propose event drafts ONLY."""
+"""Browser microphone -> Gemini Live; structured intake invokes policy-controlled agents."""
 import asyncio
 import base64
 import logging
@@ -11,7 +11,7 @@ log=logging.getLogger(__name__)
 PROMPT='''You are LifeSync Ops, a voice intake operator for one synthetic grocery/quick-commerce store in Kondapur, Hyderabad.
 Understand Telugu-English, Hindi-English and English. Users may be surrounded by fan, traffic and store sounds.
 Do not invent numbers or claim a speech-recognition confidence score. Repeat unclear critical fields to confirm.
-You may ONLY propose a DRAFT event via propose_event; NEVER create real tickets, change stock, send messages,
+You may ONLY report a structured event through report_event; NEVER directly execute APIs, change stock, send messages,
 call technicians, approve actions, declare food safe, or modify shift rosters.
 Supported event types: cold_chain, staff_absence, supplier_delay, demand_spike, stock_mismatch,
 courier_delay, power_outage, customer_complaint, safety_hazard.
@@ -22,13 +22,14 @@ Cold chain: confirm asset ID, and reported temperature if available.
 Staff absence: confirm worker role; supplier or courier delay: confirm entity and delay minutes.
 Demand spike: confirm additional order count; stock mismatch and complaint: confirm SKU;
 safety hazard: confirm zone. For power outage, capture grounded report, do not infer duration.
-Ask short clarifying questions in user's language. Then propose draft for worker review on screen.
-All resulting actions require separate supervisor approval.
+Ask exactly one short clarifying question only if required details are missing. Otherwise report the event immediately.
+The backend safely automates reversible INTERNAL tasks, not external messages. Only after the backend returns report a brief acknowledgement in the worker's language.
+External actions require separate supervisor authorization.
 '''
 
 def tools():
-    return [{'function_declarations':[{ 'name':'propose_event',
-       'description':'Prepare an operational event for worker confirmation. Does NOT create tickets or contact anyone.',
+    return [{'function_declarations':[{ 'name':'report_event',
+       'description':'Report one grounded frontline event. The backend separately enforces policies; this tool cannot directly operate systems.',
        'parameters':{'type':'OBJECT',
         'properties':{
             'kind':{'type':'STRING','enum':['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard']},
@@ -44,7 +45,7 @@ def tools():
             'note':{'type':'STRING','description':'Short grounded worker report, no invented details'}
         },'required':['kind']}}]}]
 
-async def live_socket(ws:WebSocket,cfg:Config):
+async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None):
     await ws.accept()
     if not cfg.gemini_ready:
         await ws.send_json({'type':'error','message':'Set GEMINI_API_KEY to enable Gemini Live voice.'})
@@ -77,12 +78,19 @@ async def live_socket(ws:WebSocket,cfg:Config):
                             replies=[]
                             for fc in r.tool_call.function_calls:
                                 try:
-                                    if fc.name!='propose_event':raise ValueError('Unrecognized function')
+                                    if fc.name!='report_event':raise ValueError('Unrecognized function')
                                     args=dict(fc.args or {})
                                     args['source']='voice'
                                     validated=EventInput.model_validate(args)
-                                    await ws.send_json({'type':'draft','event':validated.model_dump()})
-                                    result={'status':'draft_ready','action':'worker_must_confirm_on_screen'}
+                                    if not orchestrator or not event_lock:raise RuntimeError('No intake orchestrator')
+                                    async with event_lock:
+                                        applied=await orchestrator.process(validated)
+                                    await ws.send_json({'type':'applied','event_id':applied['event_id'],
+                                        'run_id':applied['run_id'],'auto_executed':len(applied['auto_executed'])})
+                                    result={'status':'recorded', 'event_id':applied['event_id'],
+                                        'internal_tasks_completed':len(applied['auto_executed']),
+                                        'external_contacted':False,
+                                        'acknowledgement_instruction':'Briefly acknowledge in the worker language. Do not claim any external actions were sent.'}
                                 except Exception as exc:
                                     result={'status':'clarification_required','error':str(exc)[:250]}
                                 replies.append(types.FunctionResponse(name=fc.name,id=fc.id,response=result))

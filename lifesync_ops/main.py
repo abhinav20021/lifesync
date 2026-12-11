@@ -7,7 +7,7 @@ import time
 from fastapi.responses import JSONResponse, RedirectResponse
 from pathlib import Path
 from fastapi import FastAPI,HTTPException,WebSocket,Header,Request
-from fastapi.responses import HTMLResponse,Response
+from fastapi.responses import HTMLResponse,Response,StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 from .config import Config,config as default_config
@@ -15,6 +15,7 @@ from .engine import CONTEXT,STORE_ID,Engine,EventInput,EVENT_LABELS
 from .store import Store
 from .integrations import execute,IntegrationError,twiml_call,validate_twilio
 from .voice import live_socket
+from .agents import AgentOrchestrator,TraceBus
 
 log=logging.getLogger(__name__)
 STATIC_DIR=Path(__file__).resolve().parent.parent/'static'
@@ -33,7 +34,11 @@ def make_app(cfg:Config|None=None):
     store=Store(cfg.db_path)
     engine=Engine(store)
     app=FastAPI(title='LifeSync Ops - Frontline Coordination MVP',version='0.1.0')
+    trace_bus=TraceBus(store)
+    orchestrator=AgentOrchestrator(engine,trace_bus,cfg)
+    event_lock=__import__("asyncio").Lock()
     app.state.db=store;app.state.engine=engine;app.state.cfg=cfg
+    app.state.trace_bus=trace_bus;app.state.orchestrator=orchestrator
 
     SESSION_COOKIE = 'lifesync_ops_session'
 
@@ -114,6 +119,7 @@ def make_app(cfg:Config|None=None):
                 'voice_enabled':cfg.gemini_ready,'text_enabled':cfg.gemini_ready,
                 'supervisor_configured':cfg.supervisor_ready,'model':cfg.live_model,
                 'event_types':EVENT_LABELS,'store_twin':'SANDBOX_PERSISTED',
+                'agent_pipeline':True,'agents_llm_enabled':orchestrator.gemini is not None,
                 'notice':'PASSWORD-PROTECTED STAGING PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.' if cfg.public_deployment else 'LOCAL PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.'}
 
     @app.get('/api/context')
@@ -125,6 +131,43 @@ def make_app(cfg:Config|None=None):
     @app.post('/api/events')
     def add_event(inp:EventInput):
         return engine.record(inp)
+
+    @app.post('/api/agents/intake')
+    async def agent_intake(inp:EventInput):
+        """Single report -> parallel agents -> automatic INTERNAL safe actions.
+
+        Tier 2 remains pending, and no write-capable tool is available to Gemini.
+        """
+        async with event_lock:
+            return await orchestrator.process(inp)
+
+    @app.post('/api/agents/{run_id}/undo')
+    async def agent_undo(run_id:str):
+        if not run_id.startswith('run_') or len(run_id)>48:raise HTTPException(404,'Unknown run')
+        async with event_lock:
+            try:return orchestrator.undo(run_id)
+            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+    @app.get('/api/agents/trace')
+    def agent_trace(run_id:str|None=None,limit:int=150):
+        return {'events':trace_bus.history(limit,run_id)}
+
+    @app.get('/api/agents/stream')
+    async def agent_stream(request:Request):
+        import asyncio
+        async def generate_stream():
+            queue=trace_bus.subscribe()
+            try:
+                for x in trace_bus.history(100):
+                    yield 'data: '+json.dumps(x)+'\n\n'
+                while not await request.is_disconnected():
+                    try:
+                        event=await asyncio.wait_for(queue.get(),timeout=15)
+                        yield 'data: '+json.dumps(event)+'\n\n'
+                    except asyncio.TimeoutError:
+                        yield ': heartbeat\n\n'
+            finally:trace_bus.unsubscribe(queue)
+        return StreamingResponse(generate_stream(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
     @app.post('/api/events/interpret')
     def interpret(inp:TextIn):
@@ -186,6 +229,7 @@ def make_app(cfg:Config|None=None):
         supervisor(x_supervisor_token)
         if cfg.external:raise HTTPException(409,'Reset disabled with live external actions enabled')
         store.reset_demo()
+        orchestrator.last_plan=[]
         return {'status':'reset','state':engine.snapshot()}
 
     @app.websocket('/ws/live')
@@ -193,7 +237,7 @@ def make_app(cfg:Config|None=None):
         if cfg.public_deployment and not signed_session_valid(ws.cookies.get(SESSION_COOKIE)):
             await ws.close(code=1008)
             return
-        await live_socket(ws,cfg)
+        await live_socket(ws,cfg,orchestrator,event_lock)
 
     @app.post('/twilio/voice/{action_id}')
     async def twilio_voice(action_id:str,request:Request):

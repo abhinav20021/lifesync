@@ -5,6 +5,7 @@ safe coordination changes only: inspection holds, review queues, work orders, ta
 It does not dispatch vehicles, transfer/dispose stock, issue refunds, or assess food safety.
 """
 import json
+import time
 from uuid import uuid4
 from .store import now
 
@@ -49,6 +50,9 @@ class OperationalWorld:
             ''')
             db.execute('INSERT OR IGNORE INTO ops_world(store_id,value,revision) VALUES(?,?,0)',
                        ('KONDAPUR-01',json.dumps(initial_state())))
+            columns={row['name'] for row in db.execute('PRAGMA table_info(ops_effects)')}
+            for col,typ in [('run_id','TEXT'),('before_state','TEXT'),('undo_expires','REAL'),('undone','INTEGER NOT NULL DEFAULT 0')]:
+                if col not in columns:db.execute(f'ALTER TABLE ops_effects ADD COLUMN {col} {typ}')
 
     def snapshot(self):
         with self.store.db() as db:
@@ -82,14 +86,14 @@ class OperationalWorld:
             s['observations']=s['observations'][-40:]
             db.execute('UPDATE ops_world SET value=?,revision=revision+1 WHERE store_id=?',(json.dumps(s),'KONDAPUR-01'))
 
-    def apply(self, action):
+    def apply(self, action, *, run_id=None, undo_seconds=0):
         """Execute one approved workflow action against sandbox state and atomically log its effect."""
         kind=action['kind'];p=action['payload'];aid=action['id'];changes=[]
         with self.store.db() as db:
             if db.execute('SELECT 1 FROM ops_effects WHERE action_id=?',(aid,)).fetchone():
                 raise ValueError('This approved action already changed the store twin')
             row=db.execute('SELECT value FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
-            s=json.loads(row['value']);t=now()
+            previous_state=row['value'];s=json.loads(previous_state);t=now()
             def task(label,category='operations',target='store'):
                 tid='TASK-'+uuid4().hex[:7].upper()
                 s['tasks'].append({'id':tid,'category':category,'target':target,'title':label,'status':'open','created_at':t,'source_action':aid})
@@ -164,6 +168,30 @@ class OperationalWorld:
                 raise ValueError('No sandbox handler for '+kind)
             effect={'kind':kind,'changes':changes,'source_action':aid,'at':t}
             db.execute('UPDATE ops_world SET value=?,revision=revision+1 WHERE store_id=?',(json.dumps(s),'KONDAPUR-01'))
-            db.execute('INSERT INTO ops_effects(action_id,happened_at,effect) VALUES(?,?,?)',(aid,t,json.dumps(effect)))
+            db.execute('''INSERT INTO ops_effects(action_id,happened_at,effect,run_id,before_state,undo_expires)
+                          VALUES(?,?,?,?,?,?)''', (aid,t,json.dumps(effect),run_id,previous_state,
+                                                    time.time()+undo_seconds if undo_seconds else None))
             self.store.audit(db,'ops.sandbox_effect',aid,'; '.join(changes)[:420])
             return effect
+
+    def undo_run(self, run_id: str):
+        """Undo newest consecutive local changes for a single intake within the visible window.
+
+        Never undoes external actions; never overwrites later changes from another run.
+        """
+        with self.store.db() as db:
+            rows=db.execute('SELECT * FROM ops_effects WHERE run_id=? AND undone=0 ORDER BY rowid DESC',(run_id,)).fetchall()
+            if not rows:raise ValueError('No reversible internal effects for this run')
+            if any(not r['before_state'] or not r['undo_expires'] or time.time()>r['undo_expires'] for r in rows):
+                raise ValueError('Undo window has expired')
+            active=db.execute('SELECT action_id,run_id FROM ops_effects WHERE undone=0 ORDER BY rowid DESC LIMIT ?', (len(rows),)).fetchall()
+            if [a['action_id'] for a in active] != [r['action_id'] for r in rows]:
+                raise ValueError('Later operations exist; manual reconciliation required')
+            before=rows[-1]['before_state']
+            db.execute('UPDATE ops_world SET value=?,revision=revision+1 WHERE store_id=?',(before,'KONDAPUR-01'))
+            for r in rows:
+                db.execute('UPDATE ops_effects SET undone=1 WHERE action_id=?',(r['action_id'],))
+                db.execute('UPDATE actions SET status=?,outcome=? WHERE id=?',
+                           ('undone',json.dumps({'undo':'operator correction','run_id':run_id}),r['action_id']))
+                self.store.audit(db,'ops.undo',r['action_id'],'Reversible internal sandbox state restored, no external effect')
+        return {'run_id':run_id,'undone_actions':[r['action_id'] for r in rows]}
