@@ -20,7 +20,7 @@ def test_command_center_only_feature_workspace(tmp_path):
         assert 'What changed on the floor?' not in page
         assert 'scenario-list' not in page
         assert 'KONDAPUR-01' in page
-        assert 'SIMULATION · NO EXTERNAL WRITES' in page
+        assert 'DEMO STORE · EXTERNAL ACTIONS OFF' in page
         for path in ('/static/command-center.css','/static/command-center.js','/static/login.html','/static/login.css'):
             asset = client.get(path)
             assert asset.status_code == 200, path
