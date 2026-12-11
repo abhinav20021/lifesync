@@ -58,14 +58,20 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
         live_cfg={'response_modalities':['AUDIO'], 'system_instruction':PROMPT,
                    'input_audio_transcription':{},'output_audio_transcription':{},'tools':tools()}
         async with client.aio.live.connect(model=cfg.live_model,config=live_cfg) as session:
+            # The backend only acknowledges readiness after the upstream model handshake.
             await ws.send_json({'type':'ready','model':cfg.live_model})
+            audio_allowed=asyncio.Event()
+            audio_allowed.set()
             async def client_to_gemini():
                 while True:
                     incoming=await ws.receive()
                     if incoming['type']=='websocket.disconnect':return
                     if incoming.get('bytes') is not None:
-                        await session.send_realtime_input(audio=types.Blob(
-                            data=incoming['bytes'],mime_type='audio/pcm;rate=16000'))
+                        # During Gemini function/tool execution, pause incoming audio to avoid
+                        # Live API 1008 session disconnects caused by concurrent writes.
+                        if audio_allowed.is_set() and 0 < len(incoming['bytes']) <= 8192:
+                            await session.send_realtime_input(audio=types.Blob(
+                                data=incoming['bytes'],mime_type='audio/pcm;rate=16000'))
                     elif incoming.get('text'):
                         import json
                         message=json.loads(incoming['text'])
@@ -75,6 +81,7 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                 while True:
                     async for r in session.receive():
                         if r.tool_call:
+                            audio_allowed.clear()
                             replies=[]
                             for fc in r.tool_call.function_calls:
                                 try:
@@ -94,7 +101,10 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                                 except Exception as exc:
                                     result={'status':'clarification_required','error':str(exc)[:250]}
                                 replies.append(types.FunctionResponse(name=fc.name,id=fc.id,response=result))
-                            await session.send_tool_response(function_responses=replies)
+                            try:
+                                await session.send_tool_response(function_responses=replies)
+                            finally:
+                                audio_allowed.set()
                         sc=r.server_content
                         if sc:
                             if sc.input_transcription and sc.input_transcription.text:
@@ -114,7 +124,11 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
     except asyncio.CancelledError:pass
     except Exception as exc:
         log.exception('Gemini Live bridge failed')
-        try:await ws.send_json({'type':'error','message':'Gemini Live session failed: '+str(exc)[:220]})
+        explanation=str(exc).lower()
+        cause=('Model/API access rejected, or model unavailable for this key' if any(x in explanation for x in ('permission', 'not found', '404', '403', 'unsupported', 'invalid api key')) else
+               'Quota or rate limit exceeded' if any(x in explanation for x in ('quota', '429', 'resource_exhausted', 'rate limit')) else
+               'Upstream Gemini Live connection interrupted')
+        try:await ws.send_json({'type':'error','message':cause+'; inspect the Render service logs for diagnostics.'})
         except Exception:pass
     finally:
         try:await ws.close()

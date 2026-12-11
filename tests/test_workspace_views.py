@@ -1,0 +1,77 @@
+"""UI separation and voice diagnostics contract for the feature-branch command center."""
+from html.parser import HTMLParser
+from fastapi.testclient import TestClient
+from lifesync_ops.config import Config
+from lifesync_ops.main import make_app
+
+
+class ViewIndex(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack=[]
+        self.ids={}
+        self.visibility={}
+        self.nav=[]
+
+    def handle_starttag(self,tag,attrs):
+        attrs=dict(attrs)
+        parent=self.stack[-1][1] if self.stack else None
+        current=attrs.get('data-workspace',parent)
+        if 'data-workspace' in attrs:
+            self.ids[current]=[]
+            self.visibility[current]='hidden' not in attrs
+        if current and 'id' in attrs:
+            self.ids[current].append(attrs['id'])
+        if 'data-nav-view' in attrs:
+            self.nav.append(attrs['data-nav-view'])
+        self.stack.append((tag,current))
+
+    def handle_startendtag(self,tag,attrs):
+        self.handle_starttag(tag,attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self,tag):
+        for index in range(len(self.stack)-1,-1,-1):
+            if self.stack[index][0]==tag:
+                del self.stack[index:]
+                return
+
+
+def test_domain_views_have_distinct_content(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'views.db')))) as client:
+        page=ViewIndex()
+        page.feed(client.get('/').text)
+        assert set(page.ids)=={'report','overview','agents','decisions','evidence','handover'}
+        assert [key for key,visible in page.visibility.items() if visible]==['overview']
+        assert sorted(page.nav)==sorted(page.ids)
+        for identifier,correct_view in {
+          'mic':'report','voice-check':'report','priority-orders':'overview',
+          'consequence-map':'overview','agent-grid':'agents','agent-run-health':'agents',
+          'decision-list':'decisions','plan-diff':'decisions','effects-ledger':'decisions',
+          'evidence-content':'evidence','handover-risks':'handover',
+          'generate-handover':'handover'
+        }.items():
+            assert identifier in page.ids[correct_view],identifier
+            assert sum(ids.count(identifier) for ids in page.ids.values())==1,identifier
+
+
+def test_voice_is_not_marked_ready_only_because_key_is_configured(tmp_path):
+    cfg=Config(db_path=str(tmp_path/'voice.db'),gemini_key='example_only_key')
+    with TestClient(make_app(cfg)) as client:
+        info=client.get('/api/info').json()
+        assert info['voice_enabled'] is True  # configured, not upstream handshake
+        js=client.get('/static/command-center.js').text
+        assert "d.type==='ready'" in js
+        assert 'voiceModelReady=true' in js
+        assert 'Server connected; waiting for Gemini handshake' in js
+        assert 'voice-check' in js
+        assert client.get('/static/pcm-worklet.js').status_code==200
+
+
+def test_sandbox_effects_still_work_after_view_change(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'effects.db')))) as client:
+        response=client.post('/api/agents/intake',json={'kind':'cold_chain','equipment_id':'CHILL-01','temperature_c':12,'source':'demo'})
+        assert response.status_code==200
+        state=client.get('/api/state').json()
+        assert state['operations']['metrics']['held_units']==200
+        assert state['operations']['metrics']['orders_need_review']>0
