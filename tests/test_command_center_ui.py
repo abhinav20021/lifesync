@@ -23,7 +23,7 @@ def test_command_center_only_feature_workspace(tmp_path):
         assert 'What changed on the floor?' not in page
         assert 'scenario-list' not in page
         assert 'KONDAPUR-01' in page
-        assert 'DEMO STORE · EXTERNAL ACTIONS OFF' in page
+        assert 'INTERNAL WORKFLOWS ACTIVE' in page
         for path in ('/static/command-center.css','/static/command-center.js','/static/login.html','/static/login.css'):
             asset = client.get(path)
             assert asset.status_code == 200, path
@@ -72,7 +72,7 @@ def test_storepulse_name_and_accurate_next_step_ui(tmp_path):
         assert 'StorePulse Ops' in page
         assert 'LifeSync Ops' not in page
         assert 'SANDBOX EFFECTS' not in page
-        assert 'DEMO STORE' in page
+        assert 'INTERNAL WORKFLOWS ACTIVE' in page
         js=client.get('/static/command-center.js').text
         assert "a.kind==='picking_priority_override'" in js
         assert "View assigned tasks" in js
@@ -97,3 +97,17 @@ def test_event_to_action_sidebar_communicates_broader_scope(tmp_path):
         assert "decisions:'APPROVALS & DECISIONS'" in js
         login=client.get('/static/login.html').text
         assert 'EVENT-TO-ACTION AI' in login
+
+
+def test_preview_copy_is_precise_without_repeated_demo_labels(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'copy.db')))) as client:
+        page=client.get('/').text
+        login=client.get('/static/login.html').text
+        js=client.get('/static/command-center.js').text
+        assert 'DEMO STORE' not in page
+        assert 'DEMO STORE' not in login
+        assert 'SANDBOX DATABASE' not in page
+        assert 'INTERNAL WORKFLOWS ACTIVE' in page
+        assert 'sample store records' in page.lower()
+        assert 'sample operational records' in login.lower()
+        assert 'EXTERNAL EXECUTION ENABLED' in js
