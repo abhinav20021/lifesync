@@ -6,8 +6,8 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>StorePulse Ops | Event-to-Action Coordination</title>
 <meta content="#13272e" name="theme-color"/>
-<link href="/static/command-center.css?v=unified-composer-1" rel="stylesheet"/>
-<script defer="" src="/static/command-center.js?v=gemini-reasons-1"></script>
+<link href="/static/command-center.css?v=voice-first-2" rel="stylesheet"/>
+<script defer="" src="/static/command-center.js?v=voice-first-2"></script>
 </head>
 <body>
 <div class="app-frame">
@@ -35,33 +35,33 @@
 <div class="voice-live-meter"><span>Input level</span><div class="meter-track"><div id="voice-meter-fill"></div></div><span id="voice-chunks">0 captured · 0 transmitted</span></div>
 <p class="helper" id="voice-source">Selected input: not tested</p>
 <p class="helper" id="voice-test-result">Click Check microphone, speak for four seconds, then listen to the recording. This test is entirely local and does not use Gemini.</p>
-<p class="helper" id="voice-transport">Server audio: not checked</p><p class="helper" id="voice-guidance">Check microphone to verify your browser. Start microphone in Voice &amp; image to test Gemini. Microphone permission is only requested from a button click.</p><p class="voice-problem" hidden="" id="voice-problem" role="alert"></p></div></details></div><section class="panel" id="intake"><div class="section-head"><div><span class="eyebrow">REPORT INPUT</span><h2>One report. Every next action coordinated.</h2></div><span class="subtle-label">VOICE + TEXT · ONE WORKFLOW</span></div>
+<p class="helper" id="voice-transport">Server audio: not checked</p><p class="helper" id="voice-guidance">Check microphone to verify your browser. Tap the microphone in the report composer to test Gemini. Microphone permission is only requested from a button click.</p><p class="voice-problem" hidden="" id="voice-problem" role="alert"></p></div></details></div><section class="panel" id="intake"><div class="section-head"><div><h2>What happened?</h2></div></div>
 
 <div class="unified-report" id="unified-report">
   <div class="report-composer">
-    <label class="report-composer-label" for="natural-report">What happened in your store?</label>
-    <textarea id="natural-report" rows="5" placeholder="Describe what changed, including products, quantities or order IDs if known. For example: DAIRY-07 delivery lo 100 milk packets ravali, 70 matrame vachayi."></textarea>
-    <div class="composer-action-bar">
-      <div class="composer-voice-actions">
-        <button class="btn secondary composer-mic" id="mic" type="button" aria-label="Start voice report">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>
-          </svg><span id="mic-label">Speak report</span>
-        </button>
-        <span class="composer-voice-status" id="voice-status" aria-live="polite">Voice available</span>
+    <label class="report-composer-label sr-composer" for="natural-report">Describe a store event</label>
+    <textarea id="natural-report" rows="2" placeholder="Describe what happened at your store…"></textarea>
+    <div class="voice-session" id="voice-session" hidden aria-label="Live voice conversation">
+      <div class="voice-session-header">
+        <div class="voice-live-title"><span class="voice-live-dot" aria-hidden="true"></span><strong>Voice conversation</strong></div>
+        <button class="btn secondary small" disabled id="finish-voice" type="button">Done speaking</button>
       </div>
-      <button class="btn primary composer-submit" id="submit-natural" type="button">Coordinate report <span aria-hidden="true">↗</span></button>
+      <div class="voice-flow" hidden aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div aria-live="polite" class="transcript" id="transcript"></div>
     </div>
-    <p class="composer-hint" id="nlp-availability">Speak naturally in Telugu, Hindi or English, or type your report. StorePulse will verify critical details.</p>
-  </div>
-  <div class="voice-session" id="voice-session" hidden aria-label="Live voice conversation">
-    <div class="voice-session-header">
-      <div><span class="eyebrow">LIVE CONVERSATION</span><strong>StorePulse is listening</strong></div>
-      <button class="btn secondary small" disabled id="finish-voice" type="button">Finish report</button>
+    <div class="composer-action-bar">
+      <span class="composer-voice-status" id="voice-status" aria-live="polite">Voice available</span>
+      <div class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="composer-voice-actions">
+        <button class="btn secondary composer-mic" id="mic" type="button" aria-label="Start voice report" aria-pressed="false" title="Start voice report">
+          <svg class="mic-glyph" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
+          <svg class="stop-glyph" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span class="sr-composer" id="mic-label">Speak report</span>
+        </button>
+        <button class="btn primary composer-submit" id="submit-natural" type="button" aria-label="Submit report" title="Submit report"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg><span class="sr-composer">Submit report</span></button>
+      </div>
     </div>
-    <div class="voice-flow"><span class="active">1 · Speak</span><span>2 · Understand</span><span>3 · Coordinate</span><span>4 · Next steps</span></div>
-    <div aria-live="polite" class="transcript" id="transcript"><p class="voice-empty">Explain the event as you would to your shift lead. StorePulse will ask only for missing details.</p></div>
   </div>
+  <p class="composer-hint" id="nlp-availability">Speak or type in English, Hindi or Telugu.</p>
   <details class="report-attachment">
     <summary><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.5 20a5 5 0 0 1-7.07-7.07L14.5 3.9a3.5 3.5 0 0 1 4.95 4.95L10.4 17.9a2 2 0 0 1-2.83-2.83L15 7.64"/></svg> Attach a photo <span>(optional)</span></summary>
     <div class="vision-controls">
