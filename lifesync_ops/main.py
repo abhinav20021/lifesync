@@ -290,6 +290,7 @@ def make_app(cfg:Config|None=None):
                     'route ROUTE-02; zones AISLE-03, LOADING-BAY. '
                     'Staff role: cashier, picker, stock_associate. Return explicit numerical delay, '
                     'temperature, demand volume only if stated. For receiving_shortage require supplier_id, sku, expected_quantity and received_quantity; extract only stated quantities, e.g. 100 expected and 70 counted. '
+                    'Choose the most specific supported kind: expected 100 counted 70 = receiving_shortage (not supplier delay); reported empty picking shelf despite inventory = pick_face_empty; known batch within 3 days of expiry = near_expiry_batch; packed order waiting rider = rider_handoff_delay; absent picker plus extra incoming orders = peak_staff_gap. '
                     'For pick_face_empty require SKU. For near_expiry_batch require batch_id BATCH-MILK-DEC or BATCH-CURD-DEC, matching SKU and days_until_expiry. '
                     'For rider_handoff_delay require packed order ORD-0029/0030 and wait_minutes. For peak_staff_gap require role picker and affected_orders (additional reported orders). '
                     'If a required field is unknown, use null '

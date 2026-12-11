@@ -4,20 +4,25 @@
 
 This is not a chatbot that blindly opens tickets. Workers report refrigeration faults, staffing gaps, supplier delays, peak demand, stock discrepancies, route delays, power outages, quality complaints, or safety hazards through voice (Gemini Live) or typed input. The backend checks known store context, recomputes shared dependencies, and proposes actions. Supervisor approval is mandatory for each side effect. All results are marked as simulation or verified external API results.
 
-## Vision: event-to-action coordination
+## StorePulse Ops: five production-inspired event-to-action workflows
 
-StorePulse Ops is not a ticketing tool. When a frontline worker or connected system reports a store event, it identifies affected work across inventory, fulfilment, staffing, suppliers, quality, and dispatch; applies policy-approved internal changes; and routes consequential changes to supervisors. The interface calls this **Event-to-Action AI**, rather than "Incident Command".
+The product promise is **one reported store event → shared context analysis → cross-team updates → audit evidence and supervisor approval where necessary**. The five showcased workflows all use the same persisted SQLite store state, policy engine, and live streamed trace; these are not static UI animations.
 
-**Implemented:** nine disruption/exception event types, internal task and stock-state changes in the synthetic demo store, plan revisions, Gemini voice intake when configured, and approval-gated actions. No real retailer integrations are enabled by default.
+| Workflow | Verified internal effects | Human safeguards |
+|---|---|---|
+| 1. Receiving shortage | Receipt discrepancy, recount assignment, order-review flags, supplier follow-up draft | Supervisor acknowledgement; accepted stock unchanged |
+| 2. Pick-face stockout | Reported shelf state, reserve-bin verification, order-review queue, internal replenishment alert | No physical transfer or unverified stock correction |
+| 3. Near-expiry batch | Batch-specific digital inspection hold, order-risk review, FEFO/availability assignment | Qualified quality inspection, supervisor acknowledgement; no auto-disposal |
+| 4. Packed order waiting for rider | Packed-order wait record, dispatch task, order-review flag, internal handoff note | Supervisor acknowledgement; no rider reassignment/customer message |
+| 5. Demand surge with absent picker | Coverage ledger, reported load/capacity record, urgent-order flags and shift review | Approval for limited picking-priority changes; no new fabricated orders |
 
-**Next routine operating events to implement (not yet supported):**
-1. Short or damaged inbound shipment -> receiving variance, stock verification, replenishment and order-risk review.
-2. Pick-face stockout -> bin recount, reserve-stock lookup, order exceptions and any approved substitution.
-3. Packed order waiting for rider -> dispatch exception, rider capacity check, escalation and customer-message draft (approval only).
-4. Near-expiry or failed quality batch -> traceable isolation and qualified-person review; never auto-release or dispose.
-5. Shift opening/closing and missed handover -> unresolved-work carry-over, assignment confirmation, dated follow-ups.
+The engine also replans when these events overlap. **Context matters:** expected/count quantities, SKU/location, actual reserve units, batch-level quantities, packed order state, shift roster and queued order deadlines are read from the current store record. Unsafe or consequential changes are not automated.
 
-The day-to-day dark-store workflow behind these additions is receiving/put-away -> pick/pack -> rider handoff -> reconciliation and shift handover. Sources for product-domain grounding (not integrations or endorsements): [Business Standard dark-store visit](https://www.business-standard.com/companies/start-ups/inside-a-dark-store-the-unseen-hands-that-make-10-min-q-commerce-tick-125080601602_1.html), [dark-store operations field study](https://www.ijert.org/an-analytical-study-on-dark-store-operations-inventory-management-and-order-fulfilment-at-blinkit-ijertconv14is120001).
+**Data model:** synthetic sample store records are updated persistently in SQLite and verified via `/api/state`, detailed Store Records views, the action ledger and live `/api/agents/stream` events. No third-party retailer's inventory or orders are modified. Gemini supports multilingual voice intake and optional read-only specialist analysis when configured; deterministic policy checks own all actual internal writes.
+
+**Test:** open Report Store Event → Examples, choose one of the five, and watch Cross-Team Coordination update the underlying Store Records. To test relationships, run the linked shift sequence: receiving shortage → empty pick face → picker shortage during peak demand. The second or third event retains earlier records and triggers new cross-event dependencies.
+
+The industry workflows reflect receiving, put-away, cycle counting, FEFO, picking, packing and rider handoff practices, but the application is not affiliated with Blinkit, Zepto or any other operator.
 
 ## Agentic upgrade: actual current behavior
 

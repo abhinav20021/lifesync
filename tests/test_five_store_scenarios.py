@@ -160,3 +160,14 @@ def test_invalid_facts_rejected_without_state_writes(client,payload):
     r=client.post('/api/agents/intake',json=payload)
     assert r.status_code==422
     assert snapshot(client)['version']==before
+
+
+def test_voice_tools_cover_five_locked_workflows():
+    from lifesync_ops.voice import tools
+    kind=tools()[0]['function_declarations'][0]['parameters']['properties']['kind']['enum']
+    for name in ('receiving_shortage','pick_face_empty','near_expiry_batch',
+                 'rider_handoff_delay','peak_staff_gap'):
+        assert name in kind
+    properties=tools()[0]['function_declarations'][0]['parameters']['properties']
+    assert {'sku','expected_quantity','received_quantity','batch_id','days_until_expiry',
+            'order_id','wait_minutes','affected_orders','role'}.issubset(properties)
