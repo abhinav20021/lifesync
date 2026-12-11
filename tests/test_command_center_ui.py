@@ -154,3 +154,18 @@ def test_no_plan_version_widgets_or_raw_agent_sources_are_shown(tmp_path):
         assert '.plan-version{' not in css
         assert 'function renderCoordination(' in js
         assert 'id="plan-diff"' in page
+
+
+def test_five_featured_store_events_replace_old_scenario_replay(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'five-menu.db')))) as client:
+        html=client.get('/').text
+        js=client.get('/static/command-center.js').text
+        replay=html.split('data-panel="replay"',1)[1].split('data-panel="report"',1)[0]
+        for key in ['receiving_shortage','pick_face_empty','near_expiry_batch',
+                    'rider_handoff_delay','peak_staff_gap']:
+            assert f'value="{key}"' in replay
+            assert f'{key}:{{kind:' in js
+        assert replay.count('<option value=')==5
+        assert 'Run linked shift scenario' in replay
+        for kind in ['pickfaces','batches','handoffs']:
+            assert f'data-evidence="{kind}"' in html
