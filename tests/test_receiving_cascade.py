@@ -133,3 +133,12 @@ def test_coordination_steps_open_correct_department_records(tmp_path):
         assert "Replenishment:'work'" in js
         assert "btn.dataset.coordinationInspect==='Supervisor'" in js
         assert "#view-report #coordination-panel" in css
+
+
+def test_receiving_specialists_use_receipt_context_not_unrelated_chiller_alarm(tmp_path):
+    with app_client(tmp_path) as client:
+        result=report(client).json()
+        findings={f["agent"]:f for f in result["findings"]}
+        assert "reported inbound units" in findings["Cold Chain & Inventory"]["summary"]
+        assert "supplier follow-up" in findings["Supplier & Replenishment"]["summary"]
+        assert not any("unheld CHILL-01 units" in f["summary"] for f in result["findings"])
