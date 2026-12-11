@@ -137,3 +137,18 @@
 .coord-inspect{border:0;background:transparent;color:#1b756b;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:11px;font-weight:670;padding:5px 0 0;text-align:left}
 .coord-inspect:hover{color:#12473e}
 @media(max-width:1079px){#view-report{display:block}}
+
+
+/* Progressive coordination timeline; trace timestamps are real, reveal spacing is visual only. */
+.coord-step-index svg{width:18px;height:18px;display:block;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.coord-step-index{color:#266c6b}
+.coord-step[data-status=applied] .coord-step-index{background:#e9f6ef;color:#287356}
+.coord-step[data-status=approval_required] .coord-step-index{background:#fff5e5;color:#9b6b26}
+.coord-step{animation:coordAppear .23s ease-out both}
+@keyframes coordAppear{from{opacity:.4;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.coord-checking{display:flex;align-items:center;gap:12px;border:1px dashed #b9d9d3;background:#f5fbf8;border-radius:9px;padding:15px;color:#255d57}
+.coord-checking strong{font-size:12px;font-weight:750}
+.coord-checking p{font-size:11px;margin:3px 0 0;color:#72838a}
+.coord-checking-spinner{width:17px;height:17px;flex:none;border:2px solid #c8ddd7;border-top-color:#267f70;border-radius:50%;animation:coordSpin .8s linear infinite}
+@keyframes coordSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.coord-step,.coord-checking-spinner{animation:none}}

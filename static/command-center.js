@@ -28,6 +28,7 @@ const PRESETS={
  safety_hazard:{kind:'safety_hazard',zone:'AISLE-03',note:'Worker reported a spill in aisle three'}
 };
 let coordinationEventId=null;
+let coordinationShownEvents=[],coordinationPendingEvents=[],coordinationRevealHandle=null,coordinationBusy=false;
 let refreshTimer=null;
 let info=null,state=null,selectedEvidence='inventory',activeRun='',traceEvents=[],agentResults={},currentDiff=null,undoInterval=null,undoRun=null,noticeTimeout=null;
 let socket=null,micCtx=null,playCtx=null,micStream=null,worklet=null,players=[],playCursor=0,activeSubmit=false;
@@ -101,26 +102,88 @@ async function approve(id){if(!sessionStorage.getItem('lifesync_supervisor')){do
  if(!window.confirm('Authorize this action? Check its target and scope. External delivery depends on administrator configuration.'))return;
  try{const r=await api('/api/actions/'+encodeURIComponent(id)+'/approve','POST',{reason:'Authorized by on-duty supervisor'},true);if(r.plan)render(r.plan);else await refresh();notice('Decision recorded. Review the execution ledger for verified effects.');}catch(e){notice(e.message,true);await refresh()}}
 async function resolveEvent(id){if(!window.confirm('Mark this reported event resolved? Existing inventory holds and tasks will NOT be reversed automatically.'))return;try{const r=await api('/api/events/'+encodeURIComponent(id)+'/resolve','POST',{},true);render(r);notice('Report resolved. The action plan was recalculated; previously committed effects remain for review.');}catch(e){notice(e.message,true)}}
-async function resetStore(){if(!window.confirm('Reset all workspace event records, inventory holds, tasks and audit history? This cannot be undone.'))return;try{const r=await api('/api/demo/reset','POST',{},true);activeRun='';traceEvents=[];coordinationEventId=null;currentDiff=null;agentResults={};render(r.state);renderAgents();renderTrace();renderDiff();notice('Workspace records reset. External systems were not contacted.')}catch(e){notice(e.message,true)}}
+async function resetStore(){if(!window.confirm('Reset all workspace event records, inventory holds, tasks and audit history? This cannot be undone.'))return;try{const r=await api('/api/demo/reset','POST',{},true);activeRun='';traceEvents=[];coordinationEventId=null;coordinationShownEvents=[];coordinationPendingEvents=[];clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;coordinationBusy=false;currentDiff=null;agentResults={};render(r.state);renderAgents();renderTrace();renderDiff();notice('Workspace records reset. External systems were not contacted.')}catch(e){notice(e.message,true)}}
 function renderAgents(){ $('agent-grid').innerHTML=AGENTS.map(a=>{const x=agentResults[a.id]||{},st=x.phase||'ready',source=x.source||'',label=st==='finished'?'Assessed':st==='started'||st==='tool_call'?'Working':st==='fallback'?'Rule fallback':st==='finding'?'Finding ready':'Awaiting report';return `<article class="agent-card ${st==='finished'?'done':st==='started'||st==='tool_call'?'working':st==='fallback'?'fallback':''}"><span class="agent-monogram">${a.initial}</span><div class="agent-data"><strong>${safe(a.title)}</strong><small>${safe(label)}${source?' · '+safe(source):''}</small><p>${safe(x.summary||'No new findings for this specialist.')}</p></div></article>`}).join(''); }
 function renderTrace(){const out=$('trace-stream');out.innerHTML=traceEvents.length?traceEvents.slice(-50).map(e=>{const p=e.payload||{};const detail=e.phase==='finding'?p.finding?.summary:e.phase==='tool_call'?'Read: '+(p.tools||[]).join(', '):e.phase==='action'?(p.changes||[]).join('; '):e.phase==='plan'?`Plan v${p.version}: ${p.diff?.added?.length||0} added, ${p.diff?.removed?.length||0} removed, ${p.diff?.changed?.length||0} changed`:(p.reason||p.role||e.phase);return `<div class="trace-line ${safe(e.phase)}"><time>${safe(fmt(e.at))}</time><strong>${safe(e.agent)}</strong><span>${safe(detail||e.phase)}</span></div>`;}).join(''):'No agent executions yet.'; if(!out.hidden)out.scrollTop=out.scrollHeight;}
-function onTrace(evt){if(!evt?.run_id)return;if(evt.run_id!==activeRun){activeRun=evt.run_id;traceEvents=[];agentResults={};$('current-run').textContent=`${evt.run_id} · ${fmt(evt.at)}`;}
- if(traceEvents.some(x=>x.agent===evt.agent&&x.phase===evt.phase&&x.at===evt.at&&JSON.stringify(x.payload||{})===JSON.stringify(evt.payload||{})))return;traceEvents.push(evt);const p=evt.payload||{};
+function presentNextCoordinationEvent(){
+ coordinationRevealHandle=null;
+ const next=coordinationPendingEvents.shift();
+ if(!next)return;
+ coordinationShownEvents.push(next);
+ if(next.phase==='finished')coordinationBusy=false;
+ renderCoordination(state);
+ if(coordinationPendingEvents.length){
+   coordinationRevealHandle=setTimeout(presentNextCoordinationEvent,220);
+ }
+}
+function queueCoordinationEvent(evt,immediate=false){
+ if(immediate){
+  coordinationShownEvents.push(evt);
+  if(evt.phase==='finished')coordinationBusy=false;
+  return;
+ }
+ coordinationPendingEvents.push(evt);
+ if(!coordinationRevealHandle){
+   // The pause is only for readability; timestamps and outcomes come from the real trace.
+   coordinationRevealHandle=setTimeout(presentNextCoordinationEvent,150);
+ }
+}
+function showCoordinationChecking(message='StorePulse is checking store context and next actions…'){
+ coordinationBusy=true;
+ const label=$('coordination-state');
+ if(label)label.textContent='Checking next actions';
+ const summary=$('coordination-summary');
+ if(summary)summary.textContent=message;
+ renderCoordination(state);
+}
+function onTrace(evt,immediate=false){
+ if(!evt?.run_id)return;
+ if(evt.run_id!==activeRun){
+  activeRun=evt.run_id;traceEvents=[];agentResults={};
+  clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;
+  coordinationShownEvents=[];coordinationPendingEvents=[];coordinationBusy=true;
+  $('current-run').textContent=`${evt.run_id} · ${fmt(evt.at)}`;
+ }
+ if(traceEvents.some(x=>x.agent===evt.agent&&x.phase===evt.phase&&x.at===evt.at&&JSON.stringify(x.payload||{})===JSON.stringify(evt.payload||{})))return;
+ traceEvents.push(evt);const p=evt.payload||{};
+ if(evt.agent==='Coordination')queueCoordinationEvent(evt,immediate);
+ if(evt.agent==='Intake'&&evt.phase==='started')coordinationBusy=true;
  if(AGENTS.some(x=>x.id===evt.agent)){const existing=agentResults[evt.agent]||{};agentResults[evt.agent]={...existing,phase:evt.phase,source:p.source||existing.source,summary:p.finding?.summary||existing.summary};}
  if(evt.phase==='plan'&&p.diff){currentDiff={diff:p.diff,version:p.version,conflicts:p.conflicts||[]};renderDiff();}
  renderAgents();renderTrace();renderAgentRunHealth();renderCoordination(state);
- if(evt.phase==='action'||evt.phase==='plan'||(evt.agent==='Coordination'&&evt.phase==='applied')){clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,300);}
+ if(evt.phase==='action'||evt.phase==='plan'||(evt.agent==='Coordination'&&evt.phase==='applied')){
+  clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,300);
+ }
 }
 
 /* A factual live cascade: each step comes from an action status emitted by the
    orchestrator, or from the persisted action/operations ledger after a refresh. */
+const DEPARTMENT_ICON_PATHS={
+ Receiving:'<rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/><path d="M8 7h8M8 17h8"/>',
+ Inventory:'<path d="m12 3 9 5-9 5-9-5 9-5ZM3 8v9l9 5 9-5V8M12 13v9"/>',
+ Fulfilment:'<path d="M6 8h12l-1 13H7L6 8ZM9 9V6a3 3 0 0 1 6 0v3"/>',
+ Replenishment:'<path d="M3 6h11v11H3zM14 9h4l3 4v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/>',
+ Supervisor:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
+ Workforce:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6M19 14c1.6.8 2 2 2 5v2"/>',
+ Dispatch:'<path d="M3 6h11v11H3zM14 9h4l3 4v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/>',
+ Maintenance:'<path d="M14 7a5 5 0 0 0-6 6L3 18l3 3 5-5a5 5 0 0 0 6-6l-3 3-3-3 3-3Z"/>',
+ Safety:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 7v6M12 17h.01"/>',
+ Quality:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+ Facilities:'<path d="M5 21V8l7-5 7 5v13M9 21v-6h6v6M9 10h.01M15 10h.01"/>',
+ Operations:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'
+};
+function departmentIcon(name){
+ const path=DEPARTMENT_ICON_PATHS[name]||DEPARTMENT_ICON_PATHS.Operations;
+ return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+path+'</svg>';
+}
+
 function coordinationStatus(phase){
  return ({queued:'Queued',executing:'Applying',applied:'Updated',approval_required:'Needs approval',
           review_required:'Needs review',human_only:'Human decision',failed:'Failed'}[phase]||'Queued');
 }
 function renderCoordination(snapshot=state){
  const panel=$('coordination-panel');if(!panel)return;
- const entries=traceEvents.filter(e=>e.agent==='Coordination');
+ const entries=coordinationShownEvents;
  const overview=entries.find(e=>e.phase==='overview');
  const evtId=overview?.payload?.event_id||traceEvents.find(e=>e.agent==='Intake'&&e.phase==='finished')?.payload?.event_id;
  const latest=(snapshot?.active_events||[]).find(e=>e.id===evtId)||null;
@@ -146,12 +209,12 @@ function renderCoordination(snapshot=state){
  const count=[...steps.values()].filter(x=>x.phase==='applied').length;
  const pending=[...steps.values()].filter(x=>x.phase==='approval_required'||x.phase==='human_only'||x.phase==='review_required').length;
  const inProgress=[...steps.values()].some(x=>x.phase==='queued'||x.phase==='executing');
- $('coordination-state').textContent=steps.size?(inProgress?'Coordination running':count+' updated · '+pending+' awaiting review'):(evtId?'Checking store context':'Waiting for event');
+ $('coordination-state').textContent=steps.size?(inProgress||coordinationPendingEvents.length?'StorePulse is coordinating next actions':count+' updated · '+pending+' awaiting review'):(coordinationBusy?'StorePulse is checking next actions':evtId?'Checking recorded store context':'Waiting for event');
  const details=latest?.details||{};
  const headline=latest?(TYPES[latest.kind]||words(latest.kind))+
   (details.expected_quantity!=null&&details.received_quantity!=null?' · '+(details.expected_quantity-details.received_quantity)+' '+(details.sku||'')+' units short':'')
   :'Store context and operational actions';
- $('coordination-summary').textContent=steps.size?headline:'When a report arrives, approved internal updates and pending decisions appear here as they are recorded.';
+ $('coordination-summary').textContent=steps.size?headline:coordinationBusy?'StorePulse is checking inventory, orders, receiving, staffing and other connected store records…':'When a report arrives, approved internal updates and pending decisions appear here as they are recorded.';
  const metrics=snapshot?.operations?.metrics||{};
  const metricData=[['Internal updates',count],['Pending decisions',pending],['Orders under review',metrics.orders_need_review??0],
                    ['Open follow-ups',metrics.open_tasks??0]];
@@ -164,11 +227,11 @@ function renderCoordination(snapshot=state){
     step.phase==='executing'?'Applying approved changes to operational records':
     step.reason||'Reviewing store context and dependencies';
    return '<article class="coord-step" data-status="'+safe(step.phase)+'">'+
-    '<div class="coord-step-index">'+(i+1)+'</div><div>'+
-    '<span class="coord-dept">'+safe(step.department)+'</span><h3>'+safe(step.title)+'</h3>'+
+    '<div class="coord-step-index" title="'+safe(step.department)+'">'+departmentIcon(step.department)+'</div><div>'+
+    '<span class="coord-dept">'+String(i+1).padStart(2,'0')+' · '+safe(step.department)+'</span><h3>'+safe(step.title)+'</h3>'+
     '<p>'+safe(description)+'</p><button type="button" class="coord-inspect" data-coordination-inspect="'+safe(step.department)+'">Inspect record</button></div>'+
     '<span class="coord-step-status">'+safe(coordinationStatus(step.phase))+'</span></article>';
- }).join(''):'<div class="empty-block">Listening for a new report. No actions have been generated yet.</div>';
+ }).join(''):coordinationBusy?'<div class="coord-checking"><span class="coord-checking-spinner" aria-hidden="true"></span><div><strong>StorePulse is checking what needs to happen next</strong><p>Reading the shared store context and evaluating affected departments…</p></div></div>':'<div class="empty-block">Listening for a new report. No actions have been generated yet.</div>';
  $('coordination-review').hidden=!pending;
 }
 async function loadRunTrace(runId){
@@ -183,7 +246,7 @@ async function loadRunTrace(runId){
  }catch(e){console.warn('Coordination trace unavailable:',e.message)}
 }
 
-async function hydrateTrace(){try{const r=await api('/api/agents/trace?limit=150');const events=(r.events||[]);if(!events.length)return;for(const e of events)onTrace(e);}catch(e){console.warn('Trace history unavailable:',e.message)}}
+async function hydrateTrace(){try{const r=await api('/api/agents/trace?limit=150');const events=(r.events||[]);if(!events.length)return;for(const e of events)onTrace(e,true);}catch(e){console.warn('Trace history unavailable:',e.message)}}
 function startStream(){const stream=new EventSource('/api/agents/stream');stream.onopen=()=>{$('agent-stream-status').textContent='Stream connected';$('agent-stream-status').classList.add('green')};stream.onerror=()=>{$('agent-stream-status').textContent='Reconnecting…';$('agent-stream-status').classList.remove('green')};stream.onmessage=e=>{try{onTrace(JSON.parse(e.data))}catch(err){console.error('Trace parse:',err)}};}
 function renderDiff(){if(!currentDiff){$('diff-version').textContent='v0 → v0';$('plan-diff').innerHTML='<div class="empty-block" style="grid-column:1/-1">Plan differences appear after the next report.</div>';$('plan-conflicts').textContent='';return;}
  const d=currentDiff.diff||{},n=currentDiff.version||0;$('diff-version').textContent=`v${Math.max(0,n-1)} → v${n}`;
@@ -195,12 +258,12 @@ function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));cons
  const nodes=[['equipment','Equipment',85,50],['inventory','Inventory',287,50],['orders','Orders',490,50],['people','Workforce',85,165],['supplier','Suppliers',287,165],['delivery','Delivery',490,165]];const edges=[[0,1],[1,2],[3,2],[4,1],[5,2],[0,3]];
  $('consequence-map').innerHTML=`<svg viewBox="0 0 575 226" role="img" aria-label="Equipment, stock, orders, workforce, suppliers and delivery dependencies">${edges.map(([a,b])=>{const p=nodes[a],q=nodes[b],on=active[p[0]]&&active[q[0]];return `<path class="graph-edge ${on?'on':''}" d="M ${p[2]} ${p[3]} L ${q[2]} ${q[3]}" />`}).join('')}${nodes.map(([key,name,x,y])=>`<g><rect class="graph-node ${active[key]?'on':''}" x="${x-67}" y="${y-21}" width="134" height="53" rx="9"/><text class="node-name" x="${x}" y="${y+1}" text-anchor="middle">${safe(name)}</text><text class="node-sub" x="${x}" y="${y+17}" text-anchor="middle">${active[key]?'Review impacted':'No report'}</text></g>`).join('')}</svg>`;
 }
-async function processEvent(payload){if(activeSubmit)return;setBusy(true);try{notice('Starting six parallel specialists and policy-governed coordination…');const result=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(result);return result;}catch(e){notice(e.message,true,false);throw e;}finally{setBusy(false);}}
+async function processEvent(payload){if(activeSubmit)return;setBusy(true);showCoordinationChecking();try{notice('Starting six parallel specialists and policy-governed coordination…');const result=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(result);return result;}catch(e){notice(e.message,true,false);throw e;}finally{setBusy(false);}}
 function applyResult(r){state=r.state;activeRun=r.run_id;render(state);loadRunTrace(r.run_id);agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
 function startUndo(id){clearInterval(undoInterval);undoRun=id;const banner=$('undo-banner');banner.hidden=false;let left=5;$('undo-seconds').textContent=left;undoInterval=setInterval(()=>{left--;if(left<=0){clearInterval(undoInterval);banner.hidden=true;undoRun=null;}else $('undo-seconds').textContent=left},1000);}
 async function undoLatest(){if(!undoRun)return;try{const r=await api(`/api/agents/${encodeURIComponent(undoRun)}/undo`,'POST',{});clearInterval(undoInterval);$('undo-banner').hidden=true;undoRun=null;render(r.state);notice('Reversible internal changes undone. External actions were not contacted.');}catch(e){notice(e.message,true)}}
 async function runCascade(){if(activeSubmit)return;setBusy(true);try{notice('Running connected store scenarios against current workspace records...');for(const payload of [PRESETS.cold_chain,PRESETS.staff_absence,PRESETS.supplier_delay]){const r=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(r);await new Promise(done=>setTimeout(done,700));}notice('Three reports correlated. Review the new plan, automatic effects and Tier-2 decision queue.');}catch(e){notice(e.message,true,false)}finally{setBusy(false)}}
-async function runNatural(){if(activeSubmit)return;const txt=$('natural-report').value.trim();if(txt.length<5){notice('Enter a more complete operational report.',true);return;}setBusy(true);try{notice('Gemini is interpreting the reported facts…');const interpreted=await api('/api/events/interpret','POST',{text:txt});const r=await api('/api/agents/intake','POST',interpreted.draft);applyResult(r);}catch(e){notice('Critical field could not be verified: '+e.message,true,false)}finally{setBusy(false)}}
+async function runNatural(){if(activeSubmit)return;const txt=$('natural-report').value.trim();if(txt.length<5){notice('Enter a more complete operational report.',true);return;}setBusy(true);showCoordinationChecking('StorePulse is confirming the event details before checking affected store operations…');try{notice('Gemini is interpreting the reported facts…');const interpreted=await api('/api/events/interpret','POST',{text:txt});const r=await api('/api/agents/intake','POST',interpreted.draft);applyResult(r);}catch(e){notice('Critical field could not be verified: '+e.message,true,false)}finally{setBusy(false)}}
 async function runVision(){const file=$('photo-file').files?.[0];if(!file){notice('Select a chiller, stock or safety photo first.',true);return;}if(file.size>1_000_000){notice('Photo must be 1MB or smaller.',true);return;}setBusy(true);try{const data=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=()=>res(reader.result.split(',')[1]);reader.onerror=rej;reader.readAsDataURL(file)});const r=await api('/api/vision/intake','POST',{image_base64:data,mime_type:file.type});applyResult(r);}catch(e){notice(e.message,true)}finally{setBusy(false)}}
 async function generateHandover(){try{const r=await api('/api/agents/handover');$('handover-content').innerHTML=`<div>${safe(r.lines.join('\n'))}</div><button type="button" class="btn small secondary" id="speak-briefing" style="margin-top:10px">Speak briefing</button>`;$('speak-briefing').addEventListener('click',()=>{if(!('speechSynthesis'in window)){notice('Speech playback unavailable in this browser.',true);return;}window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(r.lines.join('. '));u.rate=.97;window.speechSynthesis.speak(u);});}catch(e){notice(e.message,true)}}
 async function downloadAudit(){try{const r=await fetch('/api/reports/incident.pdf',{headers:{'X-Supervisor-Token':sessionStorage.getItem('lifesync_supervisor')||''}});if(!r.ok)throw Error('Supervisor token required to export the incident record.');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='storepulse-operational-incident-record.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){notice(e.message,true)}}
@@ -435,7 +498,7 @@ async function toggleMicrophone(){
    else if(d.type==='interrupted')stopPlayback();
    else if(d.type==='transcript'){
     say(d.speaker,d.text);voiceTalkStarted=true;voiceLastResponseAt=Date.now();
-    if(d.speaker==='operator'&&!voiceOutcome)setVoiceFlow(1);
+    if(d.speaker==='operator'&&!voiceOutcome){setVoiceFlow(1);showCoordinationChecking('StorePulse is listening and checking which store operations could be affected…');}
     if(d.speaker==='lifesync'&&voiceOutcome){modelSpoke=true;clearTimeout(voiceResultTimer);}
    }else if(d.type==='turn_end'){finishTranscript();}
    else if(d.type==='transport'){voiceStage('voice-transport','Server received '+d.received_packets+' PCM frames · '+d.signal_packets+' with signal · peak '+d.peak_pct+'%');}
