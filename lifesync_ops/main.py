@@ -115,7 +115,7 @@ def make_app(cfg:Config|None=None):
     def login_page():
         if not cfg.public_deployment:
             return RedirectResponse('/', status_code=303)
-        return '''<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeSync Ops Sign In</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c121b;color:#e8eef7;font:16px system-ui}main{width:min(390px,90vw);background:#172437;border:1px solid #334a65;border-radius:16px;padding:30px;box-sizing:border-box}input,button{display:block;width:100%;padding:13px;margin-top:12px;box-sizing:border-box;border-radius:8px;font:inherit}input{background:#081421;color:white;border:1px solid #40618b}button{background:#185c86;color:white;border:0;cursor:pointer}.note{color:#a9bdd2;font-size:13px}</style></head><body><main><h2>LifeSync Ops</h2><p class="note">Private hackathon staging dashboard</p><form method="post" action="/login"><label>Access password</label><input type="password" name="password" minlength="16" required autocomplete="current-password"><button type="submit">Sign in</button></form></main></body></html>'''
+        return (STATIC_DIR/'login.html').read_text(encoding='utf8')
 
     @app.post('/login')
     async def login(request: Request):
