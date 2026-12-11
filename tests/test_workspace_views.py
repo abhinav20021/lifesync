@@ -80,7 +80,7 @@ def test_sandbox_effects_still_work_after_view_change(tmp_path):
 
 
 def test_execution_ledger_keeps_event_identity_after_resolution(tmp_path):
-    with TestClient(make_app(Config(db_path=str(tmp_path/'ledger.db')))) as client:
+    with TestClient(make_app(Config(db_path=str(tmp_path/'ledger.db'),supervisor_token='test-ledger-supervisor-token'))) as client:
         response=client.post('/api/agents/intake',json={'kind':'cold_chain','equipment_id':'CHILL-01','temperature_c':12,'source':'demo'})
         assert response.status_code==200
         event_id=response.json()['event_id']
@@ -90,6 +90,11 @@ def test_execution_ledger_keeps_event_identity_after_resolution(tmp_path):
         effects=state['operations']['recent_effects']
         assert effects
         assert all(actions[e['action_id']]['payload']['source_event']==event_id for e in effects)
+        resolved=client.post(f'/api/events/{event_id}/resolve',headers={'X-Supervisor-Token':'test-ledger-supervisor-token'})
+        assert resolved.status_code==200
+        closed=resolved.json()
+        assert any(e['id']==event_id and not e['active'] for e in closed['event_history'])
+        assert {e['action_id'] for e in effects} <= {e['action_id'] for e in closed['operations']['recent_effects']}
         js=client.get('/static/command-center.js').text
         assert 'function buildEffectGroups(s)' in js
         assert 'data-ledger-group' in js
