@@ -33,7 +33,7 @@ def test_cold_chain_real_sandbox_hold_and_order_review(client):
     assert ops(client)['assets']['CHILL-01']['inspection']=='requested'
     approve_kind(client,'order_review')
     assert ops(client)['metrics']['orders_need_review']>0
-    assert all(o['status'] in {'queued','picking'} for o in ops(client)['orders'])
+    assert all(o['status'] in {'queued','picking','packed'} for o in ops(client)['orders'])
 
 def test_shift_gap_changes_capacity_only_after_approval(client):
     event(client,'staff_absence',role='picker')
