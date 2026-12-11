@@ -87,6 +87,26 @@ function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;
  }else if(mode==='receiving'){
   const receipts=o.receiving||[];
   rows=receipts.length?`<table class="data-table"><thead><tr><th>RECEIPT</th><th>SUPPLIER</th><th>PRODUCT</th><th>EXPECTED</th><th>COUNTED</th><th>SHORT</th><th>STATUS</th></tr></thead><tbody>${receipts.slice(-25).reverse().map(x=>`<tr><td class="key">${safe(x.id)}</td><td>${safe(x.supplier_id)}</td><td>${safe(x.sku)}</td><td>${safe(x.expected)}</td><td>${safe(x.counted)}</td><td><span class="data-tag warn">${safe(x.shortfall)}</span></td><td>${safe(words(x.status))}</td></tr>`).join('')}</tbody></table><p class="helper">Physical recount and verification are required before accepted-stock adjustments.</p>`:'<div class="empty-block">No receiving discrepancies recorded.</div>';
+ }else if(mode==='pickfaces'){
+  const faces=o.pick_faces||{};
+  rows=`<div class="muted-line">Pick-face counts are reported; reserve units require physical verification before any movement.</div>
+  <table class="data-table"><thead><tr><th>PRODUCT</th><th>PICK LOCATION</th><th>FACE UNITS</th><th>RESERVE UNITS</th><th>REPORTED STATUS</th></tr></thead>
+  <tbody>${Object.entries(faces).map(([sku,x])=>`<tr><td class="key">${safe(sku)}</td><td>${safe(x.location)}</td>
+  <td class="metric-num">${safe(x.face_units)}</td><td class="metric-num">${safe(x.reserve_units)}</td>
+  <td><span class="data-tag ${x.status==='reported_empty'?'warn':'ok'}">${safe(words(x.status))}</span></td></tr>`).join('')}</tbody></table>`;
+ }else if(mode==='batches'){
+  const batches=o.quality_batches||{};
+  rows=`<div class="muted-line">Digital quality holds require qualified physical inspection before stock release or disposal.</div>
+  <table class="data-table"><thead><tr><th>BATCH</th><th>SKU</th><th>UNITS</th><th>DAYS TO EXPIRY</th><th>ON HOLD</th><th>REVIEW STATUS</th></tr></thead>
+  <tbody>${Object.entries(batches).map(([id,x])=>`<tr><td class="key">${safe(id)}</td><td>${safe(x.sku)}</td><td>${safe(x.quantity)}</td>
+  <td>${safe(x.reported_days_until_expiry??x.days_until_expiry)}</td><td>${safe(x.held_qty??0)}</td>
+  <td><span class="data-tag ${x.status==='inspection_hold'?'warn':'ok'}">${safe(words(x.supervisor_review||x.status))}</span></td></tr>`).join('')}</tbody></table>`;
+ }else if(mode==='handoffs'){
+  const handoffs=o.handoff_exceptions||[];
+  rows=handoffs.length?`<div class="muted-line">Packed orders requiring dispatch review. No rider has been automatically assigned.</div>
+  <table class="data-table"><thead><tr><th>ORDER</th><th>WAIT (MIN)</th><th>REPORTED STATUS</th><th>UPDATED</th></tr></thead><tbody>
+  ${handoffs.slice(-20).reverse().map(x=>`<tr><td class="key">${safe(x.order_id)}</td><td class="metric-num">${safe(x.wait_minutes)}</td>
+  <td><span class="data-tag warn">${safe(words(x.status))}</span></td><td>${safe(fmt(x.reviewed_at||x.created_at))}</td></tr>`).join('')}</tbody></table>`:'<div class="empty-block">No handoff exceptions recorded.</div>';
  }else if(mode==='orders'){
   const all=o.orders||[];const flagged=all.filter(x=>x.attention);const prioritized=all.filter(x=>x.priority==='expedite');const display=[...new Map([...prioritized,...flagged,...all].map(x=>[x.id,x])).values()];rows=`<div class="muted-line">${flagged.length} flagged for human review from ${all.length} sample orders. No customer order has been cancelled.</div><table class="data-table"><thead><tr><th>ORDER</th><th>SKU</th><th>REPORTED STATUS</th><th>DUE IN</th><th>ATTENTION</th><th>PICKING PRIORITY</th></tr></thead><tbody>${display.slice(0,18).map(x=>`<tr><td>${safe(x.id)}</td><td>${safe(x.sku)}</td><td>${safe(words(x.status))}</td><td>${safe(x.due_in_minutes)} min</td><td><span class="data-tag ${x.attention?'warn':'ok'}">${x.attention?'Needs review':'None'}</span></td><td><span class="data-tag ${x.priority==='expedite'?'warn':'ok'}">${x.priority==='expedite'?'Expedite (approved)':'Standard'}</span></td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='staff'){
@@ -588,6 +608,10 @@ function renderDomainViews(s){
  }).join('');
  $('situation-events').innerHTML=eventHtml||'<div class="empty-block">No currently active incident reports. Record a disruption to see dependent operations.</div>';
  const p=[];
+ if((m.empty_pick_faces||0)>0)p.push(contextRow('Picking locations to verify',`${m.empty_pick_faces} pick faces reported empty; a reserve-stock check is needed.`,'attention'));
+ if((m.batches_held||0)>0)p.push(contextRow('Quality batches awaiting inspection',`${m.batches_held} batch(es) held digitally for qualified quality review.`,'attention'));
+ if((m.packed_handoff_exceptions||0)>0)p.push(contextRow('Packed orders waiting for dispatch',`${m.packed_handoff_exceptions} packed orders have open rider handoff exceptions.`,'attention'));
+ if((m.peak_pressure_reports||0)>0)p.push(contextRow('Shift workload pressure',`${m.peak_pressure_reports} capacity pressure reports require shift review.`,'attention'));
  if((m.receiving_open||0)>0)p.push(contextRow('Inbound receiving discrepancies',`${m.receiving_open} open receipt exceptions · ${m.receiving_short_units||0} units short in reported deliveries. Recount before accepting stock.`,'attention'));
  if((m.held_units||0)>0)p.push(contextRow('Cold-chain inspection hold',`${m.held_units} units digitally held from picking pending human inspection.`,'attention'));
  if((m.orders_need_review||0)>0)p.push(contextRow('Fulfilment exception queue',`${m.orders_need_review} orders awaiting review; no automatic cancellation or promise changes.`,'attention'));
