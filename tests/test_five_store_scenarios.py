@@ -171,3 +171,25 @@ def test_voice_tools_cover_five_locked_workflows():
     properties=tools()[0]['function_declarations'][0]['parameters']['properties']
     assert {'sku','expected_quantity','received_quantity','batch_id','days_until_expiry',
             'order_id','wait_minutes','affected_orders','role'}.issubset(properties)
+
+
+def test_priority_order_is_operational_not_random_database_id(client):
+    surge=report(client,'peak_staff_gap',role='picker',affected_orders=40)
+    evt=client.get('/api/agents/trace',params={'run_id':surge['run_id'],'limit':250}).json()['events']
+    applied=[x for x in evt if x['agent']=='Coordination' and x['phase']=='applied']
+    kinds={a['id']:a['kind'] for a in surge['state']['history']}
+    actual=[kinds[x['payload']['action_id']] for x in applied]
+    assert actual.index('staffing_review')<actual.index('capacity_pressure_record')
+    assert actual.index('capacity_pressure_record')<actual.index('capacity_order_review')
+    assert surge['state']['operations']['capacity_pressure'][-1]['pickers_available']==2
+
+def test_clickthrough_uses_current_affected_store_record(client):
+    html=client.get('/').text
+    js=client.get('/static/command-center.js').text
+    assert 'data-coordination-kind=' in js
+    for kind in ('pickfaces','batches','handoffs'):
+        assert f'data-evidence="{kind}"' in html
+    assert "kind.startsWith('pick_face')?'pickfaces'" in js
+    assert "kind.startsWith('expiry')?'batches'" in js
+    assert "kind.startsWith('rider_')?'handoffs'" in js
+    assert 'const entries=coordinationShownEvents' in js
