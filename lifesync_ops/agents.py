@@ -132,20 +132,20 @@ class SpecialistAgent:
         name=self.spec.name
         if name=='Cold Chain & Inventory':
             count=sum(int(v.get('on_hand',0))-int(v.get('held',0)) for v in context.get('inventory',{}).values() if v.get('zone')=='CHILL-01')
-            relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch'})
+            relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch','receiving_shortage'})
             finding=(f'{count} unheld CHILL-01 units need inspection review' if relevant else 'No reported cold-chain disruption')
             return Finding(agent=name,summary=finding,impacts=['Unverified cold-chain exposure'] if relevant else [],evidence=['Inventory ledger', 'Reported sensor data only'])
         if name=='Order Fulfilment':
             queued=[o for o in context.get('orders',[]) if not o.get('attention')]
-            relevant=bool(kinds&{'cold_chain','demand_spike','stock_mismatch','courier_delay','customer_complaint'})
+            relevant=bool(kinds&{'cold_chain','demand_spike','stock_mismatch','courier_delay','customer_complaint','receiving_shortage'})
             return Finding(agent=name,summary=f'{len(queued)} orders not yet flagged; assess overlap' if relevant else 'No reported order disruption',impacts=['Human order review may be needed'] if relevant else [],evidence=['Internal order record'])
         if name=='Workforce':
             staff=context.get('staff',{});available=max(0,staff.get('pickers_scheduled',0)-staff.get('pickers_reported_absent',0))
             relevant=bool(kinds&{'staff_absence','demand_spike'})
             return Finding(agent=name,summary=f'{available} reported pickers available',impacts=['Coverage review required'] if relevant else [],evidence=['Reported shift roster'])
         if name=='Supplier & Replenishment':
-            relevant='supplier_delay' in kinds
-            return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No supplier delay reported',impacts=['Stock replenishment risk'] if relevant else [],evidence=['Reported supplier ETA'])
+            relevant=bool(kinds&{'supplier_delay','receiving_shortage'})
+            return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No inbound exception reported',impacts=['Stock replenishment / receiving variance review'] if relevant else [],evidence=['Reported supplier ETA and receipt ledger'])
         if name=='Dispatch & Delivery':
             relevant=bool(kinds&{'courier_delay','demand_spike'})
             return Finding(agent=name,summary='Review dispatch delay against order deadlines' if relevant else 'No reported dispatch incident',impacts=['Potential delivery delay'] if relevant else [],evidence=['Internal delivery record'])

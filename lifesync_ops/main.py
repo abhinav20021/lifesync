@@ -289,7 +289,7 @@ def make_app(cfg:Config|None=None):
                     'supplier DAIRY-07; products MILK-1L, CURD-500, BREAD-400, EGGS-6, RICE-5KG; '
                     'route ROUTE-02; zones AISLE-03, LOADING-BAY. '
                     'Staff role: cashier, picker, stock_associate. Return explicit numerical delay, '
-                    'temperature, demand volume only if stated. If a required field is unknown, use null '
+                    'temperature, demand volume only if stated. For receiving_shortage require supplier_id, sku, expected_quantity and received_quantity; extract only stated quantities, e.g. 100 expected and 70 counted. If a required field is unknown, use null '
                     'and explain uncertainty in note; event validation will ask for clarification. '
                     'Do not include personal health details. Return JSON matching typed schema. Report: '+inp.text)
             r=client.models.generate_content(model=cfg.text_model,contents=prompt,
@@ -318,10 +318,10 @@ def make_app(cfg:Config|None=None):
             # Recheck after reservation: never knowingly execute an old plan revision.
             if reserved['version'] != store.version(reserved['store_id']):
                 raise IntegrationError('Operational context changed after authorization; action aborted')
-            if reserved['kind']=='picking_priority_override':
+            if reserved['kind'] in ('picking_priority_override','receipt_supervisor_ack'):
                 # Supervisor-only, internal demo-store operation. Never route to external POS APIs.
                 status,outcome='executed_demo',{'mode':'DEMO_STORE_ONLY',
-                    'message':'Priority change is confined to workspace records; no customer promises, employees or external systems were changed.'}
+                    'message':'Supervisor-authorized internal records only; no customer promises, stock acceptance, employees or external systems were changed.'}
             else:
                 status,outcome=execute(reserved,cfg)
             # Persistent SANDBOX store effects are real local data mutations, distinct from

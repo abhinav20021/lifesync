@@ -16,14 +16,14 @@ Do not invent numbers or claim a speech-recognition confidence score. Repeat unc
 You may ONLY report a structured event through report_event; NEVER directly execute APIs, change stock, send messages,
 call technicians, approve actions, declare food safe, or modify shift rosters.
 Supported event types: cold_chain, staff_absence, supplier_delay, demand_spike, stock_mismatch,
-courier_delay, power_outage, customer_complaint, safety_hazard.
+courier_delay, power_outage, customer_complaint, safety_hazard, receiving_shortage.
 Known assets CHILL-01 and CHILL-02; supplier DAIRY-07; route ROUTE-02;
 SKU MILK-1L, CURD-500, BREAD-400, EGGS-6, RICE-5KG;
 zone AISLE-03, LOADING-BAY; roles cashier, picker, stock_associate.
 Cold chain: confirm asset ID, and reported temperature if available.
 Staff absence: confirm worker role; supplier or courier delay: confirm entity and delay minutes.
 Demand spike: confirm additional order count; stock mismatch and complaint: confirm SKU;
-safety hazard: confirm zone. For power outage, capture grounded report, do not infer duration.
+receiving shortage: confirm supplier, product, expected quantity and physically counted quantity. For power outage, capture grounded report, do not infer duration.
 Use information already supplied in THIS conversation. Do not ask again for a confirmed asset, temperature or role.
 Treat "CHILL zero one", "CHILL 01" and "chiller one" as CHILL-01 when the context makes it clear. Otherwise ask one confirmation rather than guessing.
 For refrigeration faults, equipment ID is required but temperature is optional; don't re-ask a reported temperature.
@@ -38,7 +38,7 @@ def tools():
        'description':'Report one grounded frontline event. The backend separately enforces policies; this tool cannot directly operate systems.',
        'parameters':{'type':'OBJECT',
         'properties':{
-            'kind':{'type':'STRING','enum':['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard']},
+            'kind':{'type':'STRING','enum':['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard','receiving_shortage']},
             'equipment_id':{'type':'STRING','description':'CHILL-01 or CHILL-02'},
             'temperature_c':{'type':'NUMBER'},
             'role':{'type':'STRING','description':'cashier, picker, stock_associate'},
@@ -46,6 +46,8 @@ def tools():
             'delay_minutes':{'type':'INTEGER'},
             'sku':{'type':'STRING'},
             'affected_orders':{'type':'INTEGER'},
+            'expected_quantity':{'type':'INTEGER','description':'Units expected on delivery note; do not infer'},
+            'received_quantity':{'type':'INTEGER','description':'Units counted by worker; do not infer'},
             'route_id':{'type':'STRING'},
             'zone':{'type':'STRING'},
             'note':{'type':'STRING','description':'Short grounded worker report, no invented details'}
