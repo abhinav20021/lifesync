@@ -15,22 +15,6 @@ const AGENTS=[
  {id:'Safety & Compliance',title:'Safety & compliance',initial:'SC'}
 ];
 const TYPES={cold_chain:'Refrigeration fault',staff_absence:'Shift coverage gap',supplier_delay:'Supplier late',demand_spike:'Demand surge',stock_mismatch:'Stock discrepancy',courier_delay:'Courier delay',power_outage:'Power disruption',customer_complaint:'Quality complaint',safety_hazard:'Safety hazard',receiving_shortage:'Inbound delivery shortage',pick_face_empty:'Picking shelf empty',near_expiry_batch:'Near-expiry quality batch',rider_handoff_delay:'Packed order awaiting rider',peak_staff_gap:'Peak demand with picker absence'};
-const PRESETS={
- cold_chain:{kind:'cold_chain',equipment_id:'CHILL-01',temperature_c:12,note:'Worker reports dairy chiller not cooling; reported display 12°C'},
- staff_absence:{kind:'staff_absence',role:'picker',note:'One picker unavailable for the current shift'},
- supplier_delay:{kind:'supplier_delay',supplier_id:'DAIRY-07',delay_minutes:180,note:'Dairy shipment reported three hours late'},
- demand_spike:{kind:'demand_spike',affected_orders:65,note:'Picking queue increasing during peak demand'},
- stock_mismatch:{kind:'stock_mismatch',sku:'MILK-1L',note:'Milk 1 L shelf count differs from system record'},
- receiving_shortage:{kind:'receiving_shortage',supplier_id:'DAIRY-07',sku:'MILK-1L',expected_quantity:100,received_quantity:70,note:'Expected 100 milk packets in morning delivery, counted only 70; recount required'},
- pick_face_empty:{kind:'pick_face_empty',sku:'MILK-1L',note:'Picker cannot find milk on CHILL-01 pick face, despite system stock'},
- near_expiry_batch:{kind:'near_expiry_batch',sku:'MILK-1L',batch_id:'BATCH-MILK-DEC',days_until_expiry:2,note:'Dairy batch shows two days until expiry; quality inspection needed'},
- rider_handoff_delay:{kind:'rider_handoff_delay',order_id:'ORD-0029',wait_minutes:24,note:'Packed order ORD-0029 waiting for rider for 24 minutes'},
- peak_staff_gap:{kind:'peak_staff_gap',role:'picker',affected_orders:65,note:'One picker absent while 65 extra orders have been reported'},
- courier_delay:{kind:'courier_delay',route_id:'ROUTE-02',delay_minutes:45,note:'Rider on route 02 reporting an estimated 45 minute delay'},
- power_outage:{kind:'power_outage',note:'Power interruption reported by store worker; backup not verified'},
- customer_complaint:{kind:'customer_complaint',sku:'CURD-500',note:'Customer reported an issue with curd packaging'},
- safety_hazard:{kind:'safety_hazard',zone:'AISLE-03',note:'Worker reported a spill in aisle three'}
-};
 let coordinationEventId=null;
 let coordinationShownEvents=[],coordinationPendingEvents=[],coordinationRevealHandle=null,coordinationBusy=false;
 let refreshTimer=null;
@@ -52,7 +36,12 @@ async function api(url,method='GET',body=null,supervisor=false){
  return result;
 }
 function notice(message,error=false,autoHide=true){const el=$('notice');el.textContent=message;el.classList.toggle('error',error);el.hidden=false;clearTimeout(noticeTimeout);if(autoHide)noticeTimeout=setTimeout(()=>el.hidden=true,8500);}
-function setBusy(on){activeSubmit=on;for(const el of [$('run-cascade'),$('run-single'),$('submit-natural'),$('vision-btn')])el.disabled=on||((el.id==='submit-natural'||el.id==='vision-btn')&&!info?.text_enabled);}
+function setBusy(on){
+ activeSubmit=on;
+ $('submit-natural').disabled=on||!!socket||!info?.text_enabled;
+ $('vision-btn').disabled=on||!info?.text_enabled;
+ $('mic').disabled=on||!info?.voice_enabled;
+}
 function renderStats(s){
  const o=s.operations||{},m=o.metrics||{},ev=s.active_events||[];
  $('metric-events').textContent=ev.length;
@@ -314,7 +303,6 @@ function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));cons
  const nodes=[['equipment','Equipment',85,50],['inventory','Inventory',287,50],['orders','Orders',490,50],['people','Workforce',85,165],['supplier','Suppliers',287,165],['delivery','Delivery',490,165]];const edges=[[0,1],[1,2],[3,2],[4,1],[5,2],[0,3]];
  $('consequence-map').innerHTML=`<svg viewBox="0 0 575 226" role="img" aria-label="Equipment, stock, orders, workforce, suppliers and delivery dependencies">${edges.map(([a,b])=>{const p=nodes[a],q=nodes[b],on=active[p[0]]&&active[q[0]];return `<path class="graph-edge ${on?'on':''}" d="M ${p[2]} ${p[3]} L ${q[2]} ${q[3]}" />`}).join('')}${nodes.map(([key,name,x,y])=>`<g><rect class="graph-node ${active[key]?'on':''}" x="${x-67}" y="${y-21}" width="134" height="53" rx="9"/><text class="node-name" x="${x}" y="${y+1}" text-anchor="middle">${safe(name)}</text><text class="node-sub" x="${x}" y="${y+17}" text-anchor="middle">${active[key]?'Review impacted':'No report'}</text></g>`).join('')}</svg>`;
 }
-async function processEvent(payload){if(activeSubmit)return;setBusy(true);showCoordinationChecking();try{notice('Starting six parallel specialists and policy-governed coordination…');const result=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(result);return result;}catch(e){notice(e.message,true,false);throw e;}finally{setBusy(false);}}
 function applyResult(r){
  if(activeRun!==r.run_id || (traceEvents.length&&traceEvents[0].run_id!==r.run_id)){
   traceEvents=[];clearTimeout(coordinationRevealHandle);coordinationRevealHandle=null;
@@ -323,13 +311,45 @@ function applyResult(r){
  state=r.state;activeRun=r.run_id;render(state);loadRunTrace(r.run_id);agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
 function startUndo(id){clearInterval(undoInterval);undoRun=id;const banner=$('undo-banner');banner.hidden=false;let left=5;$('undo-seconds').textContent=left;undoInterval=setInterval(()=>{left--;if(left<=0){clearInterval(undoInterval);banner.hidden=true;undoRun=null;}else $('undo-seconds').textContent=left},1000);}
 async function undoLatest(){if(!undoRun)return;try{const r=await api(`/api/agents/${encodeURIComponent(undoRun)}/undo`,'POST',{});clearInterval(undoInterval);$('undo-banner').hidden=true;undoRun=null;render(r.state);notice('Reversible internal changes undone. External actions were not contacted.');}catch(e){notice(e.message,true)}}
-async function runCascade(){if(activeSubmit)return;setBusy(true);try{notice('Running connected store scenarios against current workspace records...');for(const payload of [PRESETS.receiving_shortage,PRESETS.pick_face_empty,PRESETS.peak_staff_gap]){const r=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(r);await new Promise(done=>setTimeout(done,700));}notice('Three connected shift events coordinated. Review Receiving, Pick Faces, Workforce and the approval queue.');}catch(e){notice(e.message,true,false)}finally{setBusy(false)}}
-async function runNatural(){if(activeSubmit)return;const txt=$('natural-report').value.trim();if(txt.length<5){notice('Enter a more complete operational report.',true);return;}setBusy(true);showCoordinationChecking('StorePulse is confirming the event details before checking affected store operations…');try{notice('Gemini is interpreting the reported facts…');const interpreted=await api('/api/events/interpret','POST',{text:txt});const r=await api('/api/agents/intake','POST',interpreted.draft);applyResult(r);}catch(e){notice('Critical field could not be verified: '+e.message,true,false)}finally{setBusy(false)}}
+function showTypedOutcome(result){
+ const event=(result.state?.active_events||[]).find(x=>x.id===result.event_id);
+ const label=TYPES[event?.kind]||'Store event';
+ const completed=(result.auto_executed||[]).length;
+ const pending=(result.state?.proposals||[]).filter(x=>x.status==='proposed'&&
+   (x.payload?.source_event===result.event_id||String(x.event_key||'').startsWith('combined:')))
+   .filter(x=>actionTier(x)===2||['receipt_supervisor_ack','expiry_supervisor_ack','rider_supervisor_ack'].includes(x.kind))
+   .map(x=>x.title).slice(0,3);
+ showVoiceOutcome({
+   title:label,
+   headline:completed?label+' recorded. '+completed+' internal store update'+(completed===1?' was':'s were')+' completed.':
+     label+' recorded. No internal updates have been confirmed yet.',
+   auto_executed:completed,
+   pending,
+   next_step:pending.length?
+     'The relevant teams can review the recorded work. A supervisor must authorize the outstanding decision before any consequential action.':
+     'Review the affected store records and assigned tasks. Reported facts still require the appropriate on-site verification.',
+   next_destination:pending.length?'decisions':'evidence'
+ });
+}
+async function runNatural(){
+ if(activeSubmit||socket)return;
+ const txt=$('natural-report').value.trim();
+ if(txt.length<5){notice('Describe the event with a little more detail before submitting.',true);return;}
+ $('voice-result').hidden=true;voiceOutcome=null;
+ setBusy(true);
+ showCoordinationChecking('StorePulse is understanding the report and checking affected teams…');
+ try{
+  const interpreted=await api('/api/events/interpret','POST',{text:txt});
+  const r=await api('/api/agents/intake','POST',interpreted.draft);
+  applyResult(r);
+  showTypedOutcome(r);
+ }catch(e){notice('The report needs clarification: '+e.message,true,false);}
+ finally{setBusy(false);}
+}
 async function runVision(){const file=$('photo-file').files?.[0];if(!file){notice('Select a chiller, stock or safety photo first.',true);return;}if(file.size>1_000_000){notice('Photo must be 1MB or smaller.',true);return;}setBusy(true);try{const data=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=()=>res(reader.result.split(',')[1]);reader.onerror=rej;reader.readAsDataURL(file)});const r=await api('/api/vision/intake','POST',{image_base64:data,mime_type:file.type});applyResult(r);}catch(e){notice(e.message,true)}finally{setBusy(false)}}
 async function generateHandover(){try{const r=await api('/api/agents/handover');$('handover-content').innerHTML=`<div>${safe(r.lines.join('\n'))}</div><button type="button" class="btn small secondary" id="speak-briefing" style="margin-top:10px">Speak briefing</button>`;$('speak-briefing').addEventListener('click',()=>{if(!('speechSynthesis'in window)){notice('Speech playback unavailable in this browser.',true);return;}window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(r.lines.join('. '));u.rate=.97;window.speechSynthesis.speak(u);});}catch(e){notice(e.message,true)}}
 async function downloadAudit(){try{const r=await fetch('/api/reports/incident.pdf',{headers:{'X-Supervisor-Token':sessionStorage.getItem('lifesync_supervisor')||''}});if(!r.ok)throw Error('Supervisor token required to export the incident record.');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='storepulse-operational-incident-record.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){notice(e.message,true)}}
 async function simulateTelemetry(){try{const r=await api('/api/telemetry/simulate','POST',{asset:'CHILL-01',observed_temperature_c:5.5,change_per_minute_c:0.1,monitoring_alert_threshold_c:8,horizon_minutes:60});$('forecast-result').textContent=`Projected monitoring threshold in ${r.forecast.minutes_to_monitoring_alert} minutes. ${r.created_event?'An event was recorded.':'No event was recorded.'} This is not a food-safety prediction.`;if(r.created_event)applyResult(r.pipeline);}catch(e){notice(e.message,true)}}
-function showTab(name){document.querySelectorAll('[data-intake]').forEach(el=>{const yes=el.dataset.intake===name;el.classList.toggle('selected',yes);el.setAttribute('aria-selected',String(yes))});document.querySelectorAll('[data-panel]').forEach(el=>el.hidden=el.dataset.panel!==name);}
 function showEvidence(name){selectedEvidence=name;document.querySelectorAll('[data-evidence]').forEach(el=>{const yes=el.dataset.evidence===name;el.classList.toggle('selected',yes);el.setAttribute('aria-selected',String(yes))});if(state)renderEvidence(state);}
 // Gemini Live audio bridge; never inserts provider keys in client-side JavaScript.
 // Model transcription is incremental. Merge fragments into one bubble per speaker turn.
@@ -462,6 +482,10 @@ async function playTestAudio(){
  const src=ctx.createBufferSource();src.buffer=b;src.connect(ctx.destination);src.start();
  src.onended=()=>ctx.close().catch(()=>{});
 }
+function setMicrophoneLabel(label){
+ const element=$('mic-label');if(element)element.textContent=label;
+ $('mic').setAttribute('aria-label',label);
+}
 async function stopMicrophone(reason='Disconnected'){
  const previous=socket;socket=null;voiceModelReady=false;
  try{if(previous&&previous.readyState===WebSocket.OPEN)previous.send(JSON.stringify({type:'audio_end'}));}catch{}
@@ -471,7 +495,8 @@ async function stopMicrophone(reason='Disconnected'){
  micStream?.getTracks().forEach(track=>track.stop());micStream=null;
  if(micCtx){try{await micCtx.close();}catch{}micCtx=null;}
  stopPlayback();if(playCtx){try{await playCtx.close();}catch{}playCtx=null;}
- $('mic').textContent='Start microphone';$('voice-status').textContent=reason;
+ setMicrophoneLabel('Speak report');$('voice-status').textContent=reason;
+ $('submit-natural').disabled=activeSubmit||!info?.text_enabled;
  voiceStage('check-capture','Stopped');voiceStage('check-websocket','Disconnected');
  voiceStage('check-gemini','Not connected');
  
@@ -481,6 +506,8 @@ async function stopMicrophone(reason='Disconnected'){
 }
 async function toggleMicrophone(){
  if(socket){await stopMicrophone('Stopped by operator');return;}
+ $('voice-session').hidden=false;
+ $('submit-natural').disabled=true;
  clearTimeout(voiceResultTimer);voiceOutcome=null;modelSpoke=false;
  $('voice-result').hidden=true;setVoiceFlow(0);speechBubble=null;$('transcript').replaceChildren();
  voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;voiceTransmitted=0;voiceNonSilent=0;voiceLastSpeechAt=0;voiceStartedAt=Date.now();voicePaused=false;voiceNoInputReported=false;voiceLastResponseAt=0;voicePreroll=[];lastVoiceLevel=0;
@@ -542,7 +569,7 @@ async function toggleMicrophone(){
      voiceStage('voice-guidance','Captured speech but Gemini has not replied. Click Finish report; if it remains silent, try a different Live model.');
    }
   },1000);
-  ws.onopen=()=>{voiceStage('check-websocket','Connected');voiceStage('voice-status','Server connected; waiting for Gemini handshake…');$('mic').textContent='Stop microphone';};
+  ws.onopen=()=>{voiceStage('check-websocket','Connected');voiceStage('voice-status','Server connected; waiting for Gemini handshake…');setMicrophoneLabel('Stop microphone');};
   ws.onmessage=async e=>{
    let d;try{d=JSON.parse(e.data);}catch{return;}
    if(d.type==='ready'){
@@ -654,10 +681,13 @@ function renderAgentRunHealth(){
  $('agent-run-findings').innerHTML=summaries.join('')||'<div class="empty-block">No specialist findings yet. Report an event to observe parallel execution.</div>';
 }
 function bind(){
- document.querySelectorAll('[data-intake]').forEach(el=>el.addEventListener('click',()=>showTab(el.dataset.intake)));
  document.querySelectorAll('[data-evidence]').forEach(el=>el.addEventListener('click',()=>showEvidence(el.dataset.evidence)));
- $('run-cascade').addEventListener('click',runCascade);$('run-single').addEventListener('click',()=>processEvent(PRESETS[$('event-preset').value]));
- $('submit-natural').addEventListener('click',runNatural);$('vision-btn').addEventListener('click',runVision);$('mic').addEventListener('click',toggleMicrophone);
+ $('submit-natural').addEventListener('click',runNatural);
+ $('natural-report').addEventListener('keydown',e=>{
+   if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();runNatural();}
+ });
+ $('vision-btn').addEventListener('click',runVision);
+ $('mic').addEventListener('click',toggleMicrophone);
  $('undo-action').addEventListener('click',undoLatest);
  $('coordination-review').addEventListener('click',()=>{location.hash='#decisions';routeView();});
  document.addEventListener('click',e=>{
@@ -689,8 +719,8 @@ function bind(){
 }
 async function initialize(){
  bind();renderAgents();renderDiff();$('clock').textContent=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())+' IST';
- try{info=await api('/api/info');$('model-source').textContent=info.agents_llm_enabled?'Specialists: Gemini + policy fallback':'Specialists: deterministic rules';$('integration-source').textContent=info.mode==='LIVE_EXTERNAL'?'External execution enabled · verify connected adapters':'External integrations inactive';$('connection-status').innerHTML='<span class="live-dot"></span> '+(info.mode==='LIVE_EXTERNAL'?'EXTERNAL EXECUTION ENABLED':'INTERNAL WORKFLOWS ACTIVE');$('nlp-availability').textContent=info.text_enabled?'Gemini configured; intake may incur usage costs.':'Configure Gemini API key in Render to use natural-language reports.';$('voice-status').textContent=info.voice_enabled?'Gemini key configured · session not tested':'Gemini credentials not configured';voiceStage('check-gemini',info.voice_enabled?'Configured · not tested':'Not configured');$('mic').disabled=!info.voice_enabled;$('submit-natural').disabled=!info.text_enabled;$('vision-btn').disabled=!info.text_enabled;
-  showTab(info.voice_enabled?'voice':'replay');await refresh();await hydrateTrace();startStream();routeView();setInterval(refresh,4500);
+ try{info=await api('/api/info');$('model-source').textContent=info.agents_llm_enabled?'Specialists: Gemini + policy fallback':'Specialists: deterministic rules';$('integration-source').textContent=info.mode==='LIVE_EXTERNAL'?'External execution enabled · verify connected adapters':'External integrations inactive';$('connection-status').innerHTML='<span class="live-dot"></span> '+(info.mode==='LIVE_EXTERNAL'?'EXTERNAL EXECUTION ENABLED':'INTERNAL WORKFLOWS ACTIVE');$('nlp-availability').textContent=info.text_enabled?'Type a report or speak naturally in Telugu, Hindi or English. StorePulse will verify key facts before coordinating actions.':'Gemini text intake is unavailable. Configure a server-side key to report by typing or voice.';$('voice-status').textContent=info.voice_enabled?'Microphone available':'Microphone unavailable';voiceStage('check-gemini',info.voice_enabled?'Configured · not tested':'Not configured');$('mic').disabled=!info.voice_enabled;$('submit-natural').disabled=!info.text_enabled;$('vision-btn').disabled=!info.text_enabled;
+  await refresh();await hydrateTrace();startStream();routeView();setInterval(refresh,4500);
  }catch(e){notice('Unable to initialize command center: '+e.message,true,false)}
 }
 initialize();
