@@ -167,6 +167,12 @@ def generate(events):
         out.append(proposal('combined:power+cold','continuity_review','Escalate combined electrical and cold-chain faults','Do not assume backup cooling; coordinate qualified assessment.','high'))
     if {'courier_delay','demand_spike'}.issubset(kinds):
         out.append(proposal('combined:courier+demand','continuity_review','Review dispatch SLA exposure under demand surge','High order load and slow last-mile capacity increase late-delivery risk.','high'))
+    if {'receiving_shortage','demand_spike'}.issubset(kinds):
+        out.append(proposal('combined:receiving+demand','continuity_review','Review incoming milk shortage against demand surge',
+             'Supplier variance and demand increase can affect the same SKU; evaluate available stock and order commitments.','high'))
+    if {'receiving_shortage','staff_absence'}.issubset(kinds):
+        out.append(proposal('combined:receiving+staff','continuity_review','Coordinate receiving recount with reduced workforce',
+             'Physical stock verification and picking activity compete for available staff.','high'))
     if {'stock_mismatch','supplier_delay'}.issubset(kinds):
         out.append(proposal('combined:stock+supplier','continuity_review','Escalate replenishment uncertainty','Recorded stock accuracy and delivery ETA are both uncertain.','high'))
     return out
@@ -174,6 +180,8 @@ def generate(events):
 
 def risk_summary(events):
     kinds={e['kind'] for e in events}
+    if {'receiving_shortage','demand_spike','staff_absence'}.issubset(kinds):
+        return 'COMPOUND STORE EVENT: short inbound delivery, demand surge and reduced picking capacity require coordinated review.'
     if {'cold_chain','staff_absence','supplier_delay'}.issubset(kinds):
         return 'COMPOUND DISRUPTION: refrigeration + staffing + supplier delay. Supervisor coordination is urgent.'
     if {'power_outage','cold_chain'}.issubset(kinds):return 'Power and cold-storage reports overlap. Qualified equipment and food-safety checks required.'
@@ -185,6 +193,7 @@ def risk_summary(events):
     if 'cold_chain' in kinds:return 'Chilled inventory requires inspection; reported temperatures remain unverified.'
     if 'staff_absence' in kinds:return 'Coverage must be reviewed against the actual shift roster.'
     if 'supplier_delay' in kinds:return 'Receiving schedule and stock availability need review.'
+    if 'receiving_shortage' in kinds:return 'Inbound quantity discrepancy recorded. Recount, order review and supplier follow-up required before stock acceptance.'
     if not kinds:return 'No active disruptions. Executed actions are never automatically reversed.'
     return 'Operational change reported. Confirm details, assess dependencies, and approve appropriate actions.'
 
