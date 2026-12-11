@@ -121,3 +121,15 @@ def test_report_surface_uses_trace_not_hardcoded_success(tmp_path):
         assert "evt.agent==='Coordination'" in js
         assert "function loadRunTrace(" in js
         assert 'Receiving' in js
+
+
+def test_coordination_steps_open_correct_department_records(tmp_path):
+    with app_client(tmp_path) as client:
+        js=client.get("/static/command-center.js").text
+        css=client.get("/static/command-center.css").text
+        assert "data-coordination-inspect" in js
+        assert "Receiving:'receiving'" in js
+        assert "Fulfilment:'orders'" in js
+        assert "Replenishment:'work'" in js
+        assert "btn.dataset.coordinationInspect==='Supervisor'" in js
+        assert "#view-report #coordination-panel" in css

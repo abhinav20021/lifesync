@@ -125,3 +125,15 @@
 .coordination-footer{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:13px;font-size:11px;color:#70838a}
 #coordination-review[hidden]{display:none!important}
 @media(max-width:760px){.coordination-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.coord-step{grid-template-columns:30px 1fr;gap:9px}.coord-step-index{width:28px;height:28px}.coord-step-status{grid-column:2;justify-self:start}.coordination-footer{flex-wrap:wrap}}
+
+/* Keep reported event and verified execution steps visible together on desktop. */
+@media(min-width:1080px){
+  #view-report{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:15px;align-items:start}
+  #view-report .view-heading{grid-column:1/-1}
+  #view-report #intake{grid-column:1;min-width:0}
+  #view-report #coordination-panel{grid-column:2;grid-row:2;margin:0;position:sticky;top:12px;max-height:calc(100vh - 38px);overflow:auto;scrollbar-width:thin}
+  #view-report #voice-health-panel{grid-column:1/-1}
+}
+.coord-inspect{border:0;background:transparent;color:#1b756b;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-size:11px;font-weight:670;padding:5px 0 0;text-align:left}
+.coord-inspect:hover{color:#12473e}
+@media(max-width:1079px){#view-report{display:block}}

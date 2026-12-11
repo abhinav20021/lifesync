@@ -165,7 +165,7 @@ function renderCoordination(snapshot=state){
    return '<article class="coord-step" data-status="'+safe(step.phase)+'">'+
     '<div class="coord-step-index">'+(i+1)+'</div><div>'+
     '<span class="coord-dept">'+safe(step.department)+'</span><h3>'+safe(step.title)+'</h3>'+
-    '<p>'+safe(description)+'</p></div>'+
+    '<p>'+safe(description)+'</p><button type="button" class="coord-inspect" data-coordination-inspect="'+safe(step.department)+'">Inspect record</button></div>'+
     '<span class="coord-step-status">'+safe(coordinationStatus(step.phase))+'</span></article>';
  }).join(''):'<div class="empty-block">Listening for a new report. No actions have been generated yet.</div>';
  $('coordination-review').hidden=!pending;
@@ -517,6 +517,15 @@ function bind(){
  $('submit-natural').addEventListener('click',runNatural);$('vision-btn').addEventListener('click',runVision);$('mic').addEventListener('click',toggleMicrophone);
  $('undo-action').addEventListener('click',undoLatest);
  $('coordination-review').addEventListener('click',()=>{location.hash='#decisions';routeView();});
+ document.addEventListener('click',e=>{
+  const btn=e.target.closest('[data-coordination-inspect]');if(!btn)return;
+  const to=({Receiving:'receiving',Inventory:'inventory',Fulfilment:'orders',
+             Replenishment:'work',Workforce:'staff',Dispatch:'supply',
+             Maintenance:'work',Facilities:'work',Safety:'work',Quality:'work',
+             Operations:'work'})[btn.dataset.coordinationInspect];
+  if(btn.dataset.coordinationInspect==='Supervisor'){location.hash='#decisions';routeView();return;}
+  showEvidence(to||'work');location.hash='#evidence';routeView();
+ });
  $('save-token').addEventListener('click',()=>{const value=$('supervisor-token').value.trim();if(!value){notice('Enter the supervisor token.',true);return;}sessionStorage.setItem('lifesync_supervisor',value);$('supervisor-token').value='';$('token-status').textContent='Saved for session';notice('Supervisor token saved in this browser session.');});
  $('reset-store').addEventListener('click',resetStore);$('download-pdf').addEventListener('click',downloadAudit);$('generate-handover').addEventListener('click',generateHandover);$('simulate-telemetry').addEventListener('click',simulateTelemetry);
  $('trace-toggle').addEventListener('click',()=>{const el=$('trace-stream');el.hidden=!el.hidden;$('trace-toggle').textContent=el.hidden?'Show details':'Hide details'});
