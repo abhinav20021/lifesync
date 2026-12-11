@@ -14,18 +14,20 @@ const AGENTS=[
  {id:'Dispatch & Delivery',title:'Dispatch & delivery',initial:'DD'},
  {id:'Safety & Compliance',title:'Safety & compliance',initial:'SC'}
 ];
-const TYPES={cold_chain:'Refrigeration fault',staff_absence:'Shift coverage gap',supplier_delay:'Supplier late',demand_spike:'Demand surge',stock_mismatch:'Stock discrepancy',courier_delay:'Courier delay',power_outage:'Power disruption',customer_complaint:'Quality complaint',safety_hazard:'Safety hazard'};
+const TYPES={cold_chain:'Refrigeration fault',staff_absence:'Shift coverage gap',supplier_delay:'Supplier late',demand_spike:'Demand surge',stock_mismatch:'Stock discrepancy',courier_delay:'Courier delay',power_outage:'Power disruption',customer_complaint:'Quality complaint',safety_hazard:'Safety hazard',receiving_shortage:'Inbound delivery shortage'};
 const PRESETS={
  cold_chain:{kind:'cold_chain',equipment_id:'CHILL-01',temperature_c:12,note:'Worker reports dairy chiller not cooling; reported display 12°C'},
  staff_absence:{kind:'staff_absence',role:'picker',note:'One picker unavailable for the current shift'},
  supplier_delay:{kind:'supplier_delay',supplier_id:'DAIRY-07',delay_minutes:180,note:'Dairy shipment reported three hours late'},
  demand_spike:{kind:'demand_spike',affected_orders:65,note:'Picking queue increasing during peak demand'},
  stock_mismatch:{kind:'stock_mismatch',sku:'MILK-1L',note:'Milk 1 L shelf count differs from system record'},
+ receiving_shortage:{kind:'receiving_shortage',supplier_id:'DAIRY-07',sku:'MILK-1L',expected_quantity:100,received_quantity:70,note:'Expected 100 milk packets in morning delivery, counted only 70; recount required'},
  courier_delay:{kind:'courier_delay',route_id:'ROUTE-02',delay_minutes:45,note:'Rider on route 02 reporting an estimated 45 minute delay'},
  power_outage:{kind:'power_outage',note:'Power interruption reported by store worker; backup not verified'},
  customer_complaint:{kind:'customer_complaint',sku:'CURD-500',note:'Customer reported an issue with curd packaging'},
  safety_hazard:{kind:'safety_hazard',zone:'AISLE-03',note:'Worker reported a spill in aisle three'}
 };
+let coordinationEventId=null;
 let refreshTimer=null;
 let info=null,state=null,selectedEvidence='inventory',activeRun='',traceEvents=[],agentResults={},currentDiff=null,undoInterval=null,undoRun=null,noticeTimeout=null;
 let socket=null,micCtx=null,playCtx=null,micStream=null,worklet=null,players=[],playCursor=0,activeSubmit=false;
@@ -78,6 +80,9 @@ function renderEffects(s){const effects=s.operations?.recent_effects||[];
 function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;let rows='';
  if(mode==='inventory'){
   rows=`<table class="data-table"><thead><tr><th>SKU / ITEM</th><th>ZONE</th><th>ON HAND</th><th>HELD</th><th>AVAILABLE</th><th>STATUS</th></tr></thead><tbody>${Object.entries(o.inventory||{}).map(([sku,x])=>`<tr><td>${safe(x.name)}<br><span class="muted-text">${safe(sku)}</span></td><td>${safe(x.zone)}</td><td class="metric-num">${x.on_hand}</td><td class="metric-num">${x.held}</td><td class="metric-num">${x.on_hand-x.held}</td><td><span class="data-tag ${x.held?'warn':'ok'}">${x.held?'Inspection hold':'Available'}</span></td></tr>`).join('')}</tbody></table>`;
+ }else if(mode==='receiving'){
+  const receipts=o.receiving||[];
+  rows=receipts.length?`<table class="data-table"><thead><tr><th>RECEIPT</th><th>SUPPLIER</th><th>PRODUCT</th><th>EXPECTED</th><th>COUNTED</th><th>SHORT</th><th>STATUS</th></tr></thead><tbody>${receipts.slice(-25).reverse().map(x=>`<tr><td class="key">${safe(x.id)}</td><td>${safe(x.supplier_id)}</td><td>${safe(x.sku)}</td><td>${safe(x.expected)}</td><td>${safe(x.counted)}</td><td><span class="data-tag warn">${safe(x.shortfall)}</span></td><td>${safe(words(x.status))}</td></tr>`).join('')}</tbody></table><p class="helper">Physical recount and verification are required before accepted-stock adjustments.</p>`:'<div class="empty-block">No receiving discrepancies recorded.</div>';
  }else if(mode==='orders'){
   const all=o.orders||[];const flagged=all.filter(x=>x.attention);const prioritized=all.filter(x=>x.priority==='expedite');const display=[...new Map([...prioritized,...flagged,...all].map(x=>[x.id,x])).values()];rows=`<div class="muted-line">${flagged.length} flagged for human review from ${all.length} sample orders. No customer order has been cancelled.</div><table class="data-table"><thead><tr><th>ORDER</th><th>SKU</th><th>REPORTED STATUS</th><th>DUE IN</th><th>ATTENTION</th><th>PICKING PRIORITY</th></tr></thead><tbody>${display.slice(0,18).map(x=>`<tr><td>${safe(x.id)}</td><td>${safe(x.sku)}</td><td>${safe(words(x.status))}</td><td>${safe(x.due_in_minutes)} min</td><td><span class="data-tag ${x.attention?'warn':'ok'}">${x.attention?'Needs review':'None'}</span></td><td><span class="data-tag ${x.priority==='expedite'?'warn':'ok'}">${x.priority==='expedite'?'Expedite (approved)':'Standard'}</span></td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='staff'){
@@ -89,22 +94,94 @@ function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;
  }
  $('evidence-content').innerHTML=rows;
 }
-function render(s){state=s;renderStats(s);renderDecisions(s);renderEffects(s);renderEvidence(s);renderMap(s);renderDomainViews(s);}
+function render(s){state=s;renderStats(s);renderDecisions(s);renderEffects(s);renderEvidence(s);renderMap(s);renderDomainViews(s);renderCoordination(s);}
 async function refresh(){if(activeSubmit)return;try{render(await api('/api/state'));}catch(e){notice(e.message,true,false)}}
 async function approve(id){if(!sessionStorage.getItem('lifesync_supervisor')){document.querySelector('.auth-gate')?.setAttribute('open','');notice('Open Supervisor credentials and save your token to authorize this action.',true);return;}
  if(!window.confirm('Authorize this action? Check its target and scope. External delivery depends on administrator configuration.'))return;
  try{const r=await api('/api/actions/'+encodeURIComponent(id)+'/approve','POST',{reason:'Authorized by on-duty supervisor'},true);if(r.plan)render(r.plan);else await refresh();notice('Decision recorded. Review the execution ledger for verified effects.');}catch(e){notice(e.message,true);await refresh()}}
 async function resolveEvent(id){if(!window.confirm('Mark this reported event resolved? Existing inventory holds and tasks will NOT be reversed automatically.'))return;try{const r=await api('/api/events/'+encodeURIComponent(id)+'/resolve','POST',{},true);render(r);notice('Report resolved. The action plan was recalculated; previously committed effects remain for review.');}catch(e){notice(e.message,true)}}
-async function resetStore(){if(!window.confirm('Reset all workspace event records, inventory holds, tasks and audit history? This cannot be undone.'))return;try{const r=await api('/api/demo/reset','POST',{},true);activeRun='';traceEvents=[];currentDiff=null;agentResults={};render(r.state);renderAgents();renderTrace();renderDiff();notice('Workspace records reset. External systems were not contacted.')}catch(e){notice(e.message,true)}}
+async function resetStore(){if(!window.confirm('Reset all workspace event records, inventory holds, tasks and audit history? This cannot be undone.'))return;try{const r=await api('/api/demo/reset','POST',{},true);activeRun='';traceEvents=[];coordinationEventId=null;currentDiff=null;agentResults={};render(r.state);renderAgents();renderTrace();renderDiff();notice('Workspace records reset. External systems were not contacted.')}catch(e){notice(e.message,true)}}
 function renderAgents(){ $('agent-grid').innerHTML=AGENTS.map(a=>{const x=agentResults[a.id]||{},st=x.phase||'ready',source=x.source||'',label=st==='finished'?'Assessed':st==='started'||st==='tool_call'?'Working':st==='fallback'?'Rule fallback':st==='finding'?'Finding ready':'Awaiting report';return `<article class="agent-card ${st==='finished'?'done':st==='started'||st==='tool_call'?'working':st==='fallback'?'fallback':''}"><span class="agent-monogram">${a.initial}</span><div class="agent-data"><strong>${safe(a.title)}</strong><small>${safe(label)}${source?' · '+safe(source):''}</small><p>${safe(x.summary||'No new findings for this specialist.')}</p></div></article>`}).join(''); }
 function renderTrace(){const out=$('trace-stream');out.innerHTML=traceEvents.length?traceEvents.slice(-50).map(e=>{const p=e.payload||{};const detail=e.phase==='finding'?p.finding?.summary:e.phase==='tool_call'?'Read: '+(p.tools||[]).join(', '):e.phase==='action'?(p.changes||[]).join('; '):e.phase==='plan'?`Plan v${p.version}: ${p.diff?.added?.length||0} added, ${p.diff?.removed?.length||0} removed, ${p.diff?.changed?.length||0} changed`:(p.reason||p.role||e.phase);return `<div class="trace-line ${safe(e.phase)}"><time>${safe(fmt(e.at))}</time><strong>${safe(e.agent)}</strong><span>${safe(detail||e.phase)}</span></div>`;}).join(''):'No agent executions yet.'; if(!out.hidden)out.scrollTop=out.scrollHeight;}
 function onTrace(evt){if(!evt?.run_id)return;if(evt.run_id!==activeRun){activeRun=evt.run_id;traceEvents=[];agentResults={};$('current-run').textContent=`${evt.run_id} · ${fmt(evt.at)}`;}
- if(traceEvents.some(x=>x.agent===evt.agent&&x.phase===evt.phase&&x.at===evt.at))return;traceEvents.push(evt);const p=evt.payload||{};
+ if(traceEvents.some(x=>x.agent===evt.agent&&x.phase===evt.phase&&x.at===evt.at&&JSON.stringify(x.payload||{})===JSON.stringify(evt.payload||{})))return;traceEvents.push(evt);const p=evt.payload||{};
  if(AGENTS.some(x=>x.id===evt.agent)){const existing=agentResults[evt.agent]||{};agentResults[evt.agent]={...existing,phase:evt.phase,source:p.source||existing.source,summary:p.finding?.summary||existing.summary};}
  if(evt.phase==='plan'&&p.diff){currentDiff={diff:p.diff,version:p.version,conflicts:p.conflicts||[]};renderDiff();}
- renderAgents();renderTrace();renderAgentRunHealth();
- if(evt.phase==='action'||evt.phase==='plan'){clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,300);}
+ renderAgents();renderTrace();renderAgentRunHealth();renderCoordination(state);
+ if(evt.phase==='action'||evt.phase==='plan'||(evt.agent==='Coordination'&&evt.phase==='applied')){clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,300);}
 }
+
+/* A factual live cascade: each step comes from an action status emitted by the
+   orchestrator, or from the persisted action/operations ledger after a refresh. */
+function coordinationStatus(phase){
+ return ({queued:'Queued',executing:'Applying',applied:'Updated',approval_required:'Needs approval',
+          review_required:'Needs review',human_only:'Human decision',failed:'Failed'}[phase]||'Queued');
+}
+function renderCoordination(snapshot=state){
+ const panel=$('coordination-panel');if(!panel)return;
+ const entries=traceEvents.filter(e=>e.agent==='Coordination');
+ const overview=entries.find(e=>e.phase==='overview');
+ const evtId=overview?.payload?.event_id||traceEvents.find(e=>e.agent==='Intake'&&e.phase==='finished')?.payload?.event_id;
+ const latest=(snapshot?.active_events||[]).find(e=>e.id===evtId)||null;
+ const steps=new Map();
+ for(const e of entries){
+  const p=e.payload||{};if(!p.action_id)continue;
+  const old=steps.get(p.action_id)||{};
+  steps.set(p.action_id,{...old,id:p.action_id,department:p.department||old.department||'Operations',
+    title:p.title||old.title||'Operational update',kind:p.kind||old.kind,phase:e.phase,
+    changes:p.changes||old.changes||[],reason:p.reason||old.reason||''});
+ }
+ for(const step of steps.values()){
+   const record=(snapshot?.history||[]).find(a=>a.id===step.id);
+   if(record){
+    if(record.status==='executed_demo'||record.status==='executed_real'||record.status==='confirmed'){
+      step.phase='applied';
+      const effect=(snapshot?.operations?.recent_effects||[]).find(x=>x.action_id===step.id);
+      if(effect?.changes?.length)step.changes=effect.changes;
+    }else if(record.status==='superseded')step.phase='review_required';
+    else if(record.status==='failed')step.phase='failed';
+   }
+ }
+ const count=[...steps.values()].filter(x=>x.phase==='applied').length;
+ const pending=[...steps.values()].filter(x=>x.phase==='approval_required'||x.phase==='human_only'||x.phase==='review_required').length;
+ const inProgress=[...steps.values()].some(x=>x.phase==='queued'||x.phase==='executing');
+ $('coordination-state').textContent=steps.size?(inProgress?'Coordination running':count+' updated · '+pending+' awaiting review'):(evtId?'Checking store context':'Waiting for event');
+ const details=latest?.details||{};
+ const headline=latest?(TYPES[latest.kind]||words(latest.kind))+
+  (details.expected_quantity!=null&&details.received_quantity!=null?' · '+(details.expected_quantity-details.received_quantity)+' '+(details.sku||'')+' units short':'')
+  :'Store context and operational actions';
+ $('coordination-summary').textContent=steps.size?headline:'When a report arrives, approved internal updates and pending decisions appear here as they are recorded.';
+ const metrics=snapshot?.operations?.metrics||{};
+ const metricData=[['Internal updates',count],['Pending decisions',pending],['Orders under review',metrics.orders_need_review??0],
+                   ['Open follow-ups',metrics.open_tasks??0]];
+ $('coordination-metrics').innerHTML=steps.size?metricData.map(([name,value])=>
+  '<div class="coordination-metric"><strong>'+safe(value)+'</strong><span>'+safe(name)+'</span></div>').join(''):'';
+ $('coordination-steps').innerHTML=steps.size?[...steps.values()].map((step,i)=>{
+   const description=step.phase==='applied'?(step.changes.join(' · ')||'Internal record updated'):
+    step.phase==='approval_required'?'Waiting for supervisor authorization; no external action performed':
+    step.phase==='human_only'?'Requires qualified human decision':
+    step.phase==='executing'?'Applying approved changes to operational records':
+    step.reason||'Reviewing store context and dependencies';
+   return '<article class="coord-step" data-status="'+safe(step.phase)+'">'+
+    '<div class="coord-step-index">'+(i+1)+'</div><div>'+
+    '<span class="coord-dept">'+safe(step.department)+'</span><h3>'+safe(step.title)+'</h3>'+
+    '<p>'+safe(description)+'</p></div>'+
+    '<span class="coord-step-status">'+safe(coordinationStatus(step.phase))+'</span></article>';
+ }).join(''):'<div class="empty-block">Listening for a new report. No actions have been generated yet.</div>';
+ $('coordination-review').hidden=!pending;
+}
+async function loadRunTrace(runId){
+ if(!runId)return;
+ try{
+  const r=await api('/api/agents/trace?run_id='+encodeURIComponent(runId)+'&limit=250');
+  const events=r.events||[];
+  if(activeRun!==runId)return;
+  if(!traceEvents.length||traceEvents[0].run_id!==runId){traceEvents=[];}
+  for(const e of events)onTrace(e);
+  renderCoordination(state);
+ }catch(e){console.warn('Coordination trace unavailable:',e.message)}
+}
+
 async function hydrateTrace(){try{const r=await api('/api/agents/trace?limit=150');const events=(r.events||[]);if(!events.length)return;for(const e of events)onTrace(e);}catch(e){console.warn('Trace history unavailable:',e.message)}}
 function startStream(){const stream=new EventSource('/api/agents/stream');stream.onopen=()=>{$('agent-stream-status').textContent='Stream connected';$('agent-stream-status').classList.add('green')};stream.onerror=()=>{$('agent-stream-status').textContent='Reconnecting…';$('agent-stream-status').classList.remove('green')};stream.onmessage=e=>{try{onTrace(JSON.parse(e.data))}catch(err){console.error('Trace parse:',err)}};}
 function renderDiff(){if(!currentDiff){$('diff-version').textContent='v0 → v0';$('plan-diff').innerHTML='<div class="empty-block" style="grid-column:1/-1">Plan differences appear after the next report.</div>';$('plan-conflicts').textContent='';return;}
@@ -118,7 +195,7 @@ function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));cons
  $('consequence-map').innerHTML=`<svg viewBox="0 0 575 226" role="img" aria-label="Equipment, stock, orders, workforce, suppliers and delivery dependencies">${edges.map(([a,b])=>{const p=nodes[a],q=nodes[b],on=active[p[0]]&&active[q[0]];return `<path class="graph-edge ${on?'on':''}" d="M ${p[2]} ${p[3]} L ${q[2]} ${q[3]}" />`}).join('')}${nodes.map(([key,name,x,y])=>`<g><rect class="graph-node ${active[key]?'on':''}" x="${x-67}" y="${y-21}" width="134" height="53" rx="9"/><text class="node-name" x="${x}" y="${y+1}" text-anchor="middle">${safe(name)}</text><text class="node-sub" x="${x}" y="${y+17}" text-anchor="middle">${active[key]?'Review impacted':'No report'}</text></g>`).join('')}</svg>`;
 }
 async function processEvent(payload){if(activeSubmit)return;setBusy(true);try{notice('Starting six parallel specialists and policy-governed coordination…');const result=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(result);return result;}catch(e){notice(e.message,true,false);throw e;}finally{setBusy(false);}}
-function applyResult(r){state=r.state;render(state);activeRun=r.run_id;agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
+function applyResult(r){state=r.state;activeRun=r.run_id;render(state);loadRunTrace(r.run_id);agentResults=Object.fromEntries((r.findings||[]).map(x=>[x.agent,{phase:'finished',summary:x.summary,source:x.source}]));renderAgents();renderAgentRunHealth();currentDiff={diff:r.diff,version:r.plan_version,conflicts:r.conflicts};renderDiff();$('current-run').textContent=`${r.run_id} · latest report`;notice(`${r.auto_executed?.length||0} reversible internal actions committed; ${state.proposals.filter(x=>x.status==='proposed').length} decisions awaiting review.`);if(r.auto_executed?.length)startUndo(r.run_id);}
 function startUndo(id){clearInterval(undoInterval);undoRun=id;const banner=$('undo-banner');banner.hidden=false;let left=5;$('undo-seconds').textContent=left;undoInterval=setInterval(()=>{left--;if(left<=0){clearInterval(undoInterval);banner.hidden=true;undoRun=null;}else $('undo-seconds').textContent=left},1000);}
 async function undoLatest(){if(!undoRun)return;try{const r=await api(`/api/agents/${encodeURIComponent(undoRun)}/undo`,'POST',{});clearInterval(undoInterval);$('undo-banner').hidden=true;undoRun=null;render(r.state);notice('Reversible internal changes undone. External actions were not contacted.');}catch(e){notice(e.message,true)}}
 async function runCascade(){if(activeSubmit)return;setBusy(true);try{notice('Running connected store scenarios against current workspace records...');for(const payload of [PRESETS.cold_chain,PRESETS.staff_absence,PRESETS.supplier_delay]){const r=await api('/api/agents/intake','POST',{...payload,source:'demo'});applyResult(r);await new Promise(done=>setTimeout(done,700));}notice('Three reports correlated. Review the new plan, automatic effects and Tier-2 decision queue.');}catch(e){notice(e.message,true,false)}finally{setBusy(false)}}
@@ -349,7 +426,7 @@ async function toggleMicrophone(){
    }else if(d.type==='turn_end'){finishTranscript();}
    else if(d.type==='transport'){voiceStage('voice-transport','Server received '+d.received_packets+' PCM frames · '+d.signal_packets+' with signal · peak '+d.peak_pct+'%');}
    else if(d.type==='applied'){
-    showVoiceOutcome(d);await refresh();
+    showVoiceOutcome(d);await refresh();if(d.run_id)loadRunTrace(d.run_id);
     notice('Response coordinated; verified actions and next steps are below.');
     if(d.run_id&&Number(d.auto_executed)>0)startUndo(d.run_id);
     voicePaused=true;voiceLastResponseAt=Date.now();modelSpoke=false;
@@ -399,11 +476,12 @@ function renderDomainViews(s){
  const o=s.operations||{},m=o.metrics||{},events=s.active_events||[],inventory=o.inventory||{},pending=(s.proposals||[]).filter(a=>a.status==='proposed');
  const eventHtml=events.map(e=>{
   const d=e.details||{};let target=d.equipment_id||d.sku||d.role||d.supplier_id||d.route_id||d.zone||'Shift operations';
-  let specifics=[d.temperature_c!=null?`${d.temperature_c}°C reported`:null,d.delay_minutes!=null?`${d.delay_minutes} min reported delay`:null,d.affected_orders!=null?`+${d.affected_orders} reported orders`:null].filter(Boolean).join(' · ');
+  let specifics=[d.temperature_c!=null?`${d.temperature_c}°C reported`:null,d.delay_minutes!=null?`${d.delay_minutes} min reported delay`:null,d.affected_orders!=null?`+${d.affected_orders} reported orders`:null,d.expected_quantity!=null&&d.received_quantity!=null?`${d.expected_quantity-d.received_quantity} units short`:null].filter(Boolean).join(' · ');
   return contextRow(`${TYPES[e.kind]||words(e.kind)} · ${target}`,`${specifics? specifics+' · ':''}${(d.note||'No additional field note').slice(0,145)} · ${words(d.source||'reported')}`, 'attention');
  }).join('');
  $('situation-events').innerHTML=eventHtml||'<div class="empty-block">No currently active incident reports. Record a disruption to see dependent operations.</div>';
  const p=[];
+ if((m.receiving_open||0)>0)p.push(contextRow('Inbound receiving discrepancies',`${m.receiving_open} open receipt exceptions · ${m.receiving_short_units||0} units short in reported deliveries. Recount before accepting stock.`,'attention'));
  if((m.held_units||0)>0)p.push(contextRow('Cold-chain inspection hold',`${m.held_units} units digitally held from picking pending human inspection.`,'attention'));
  if((m.orders_need_review||0)>0)p.push(contextRow('Fulfilment exception queue',`${m.orders_need_review} orders awaiting review; no automatic cancellation or promise changes.`,'attention'));
  if((o.staff?.pickers_reported_absent||0)>0)p.push(contextRow('Picking capacity',`${m.pickers_available} of ${o.staff.pickers_scheduled} scheduled pickers reported available.`,'attention'));
@@ -438,6 +516,7 @@ function bind(){
  $('run-cascade').addEventListener('click',runCascade);$('run-single').addEventListener('click',()=>processEvent(PRESETS[$('event-preset').value]));
  $('submit-natural').addEventListener('click',runNatural);$('vision-btn').addEventListener('click',runVision);$('mic').addEventListener('click',toggleMicrophone);
  $('undo-action').addEventListener('click',undoLatest);
+ $('coordination-review').addEventListener('click',()=>{location.hash='#decisions';routeView();});
  $('save-token').addEventListener('click',()=>{const value=$('supervisor-token').value.trim();if(!value){notice('Enter the supervisor token.',true);return;}sessionStorage.setItem('lifesync_supervisor',value);$('supervisor-token').value='';$('token-status').textContent='Saved for session';notice('Supervisor token saved in this browser session.');});
  $('reset-store').addEventListener('click',resetStore);$('download-pdf').addEventListener('click',downloadAudit);$('generate-handover').addEventListener('click',generateHandover);$('simulate-telemetry').addEventListener('click',simulateTelemetry);
  $('trace-toggle').addEventListener('click',()=>{const el=$('trace-stream');el.hidden=!el.hidden;$('trace-toggle').textContent=el.hidden?'Show details':'Hide details'});

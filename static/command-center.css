@@ -97,3 +97,31 @@
 /* Rollback belongs to the supervisor decision view only. Respect the hidden state. */
 #undo-banner[hidden]{display:none!important}
 #view-decisions .undo-banner{margin:0 0 15px;padding:9px 12px;background:#f5faf8;border-color:#d6e6df;color:#365a50;font-size:12px}
+
+
+/* Cross-team activity: display only grounded trace and persisted action outcomes. */
+.coordination-panel{margin:18px 0 4px}
+.coordination-panel .section-head{align-items:center}
+.coordination-panel .section-head p{margin:6px 0 0;color:var(--muted);font-size:12px}
+.coordination-summary{margin:12px 0 13px;padding:12px 15px;background:#f4f8f8;border:1px solid #dce8e7;border-radius:9px;font-weight:650;color:#24454a}
+.coordination-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:15px}
+.coordination-metric{background:#fff;border:1px solid #e2e9ec;border-radius:9px;padding:10px 12px}
+.coordination-metric strong{display:block;font-size:19px;font-weight:750;color:#173b43;font-variant-numeric:tabular-nums}
+.coordination-metric span{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#627780}
+.coordination-steps{display:grid;gap:9px}
+.coord-step{display:grid;grid-template-columns:44px 1fr auto;gap:11px;align-items:start;padding:12px 13px;border-radius:10px;border:1px solid #e1e8eb;background:white}
+.coord-step[data-status=applied]{border-left:3px solid #2b9677}
+.coord-step[data-status=approval_required]{border-left:3px solid #b78a40}
+.coord-step[data-status=executing]{border-left:3px solid #477eac}
+.coord-step[data-status=failed]{border-left:3px solid #b45b5b}
+.coord-step-index{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:#edf4f5;color:#3e6470;font-weight:730;font-size:12px}
+.coord-step h3{margin:0 0 3px;font-size:13px;color:#19373e}
+.coord-step .coord-dept{display:block;font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#7a8d95;margin-bottom:2px}
+.coord-step p{margin:0;color:#546b73;font-size:12px;line-height:1.45}
+.coord-step-status{border-radius:7px;padding:4px 7px;background:#eef2f5;font-size:10px;font-weight:700;color:#48616b;white-space:nowrap}
+.coord-step[data-status=applied] .coord-step-status{background:#e5f6ec;color:#216b4f}
+.coord-step[data-status=approval_required] .coord-step-status{background:#fff3dc;color:#875b21}
+.coord-step[data-status=failed] .coord-step-status{background:#fdeceb;color:#973e3e}
+.coordination-footer{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:13px;font-size:11px;color:#70838a}
+#coordination-review[hidden]{display:none!important}
+@media(max-width:760px){.coordination-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.coord-step{grid-template-columns:30px 1fr;gap:9px}.coord-step-index{width:28px;height:28px}.coord-step-status{grid-column:2;justify-self:start}.coordination-footer{flex-wrap:wrap}}
