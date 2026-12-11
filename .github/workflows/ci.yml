@@ -10,3 +10,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --group dev
       - run: uv run pytest -q
+      - run: node --check static/command-center.js
