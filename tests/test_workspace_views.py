@@ -63,7 +63,9 @@ def test_voice_is_not_marked_ready_only_because_key_is_configured(tmp_path):
         js=client.get('/static/command-center.js').text
         assert "d.type==='ready'" in js
         assert 'voiceModelReady=true' in js
-        assert 'Server connected; waiting for Gemini handshake' in js
+        assert "voiceStage('voice-status','Connecting voice…')" in js
+        assert "voiceStage('voice-status','Listening…')" in js
+        assert js.index("if(d.type==='ready')") < js.index("voiceStage('voice-status','Listening…')")
         assert 'voice-check' in js
         assert client.get('/static/pcm-worklet.js').status_code==200
 
@@ -75,3 +77,20 @@ def test_sandbox_effects_still_work_after_view_change(tmp_path):
         state=client.get('/api/state').json()
         assert state['operations']['metrics']['held_units']==200
         assert state['operations']['metrics']['orders_need_review']>0
+
+
+def test_execution_ledger_keeps_event_identity_after_resolution(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'ledger.db')))) as client:
+        response=client.post('/api/agents/intake',json={'kind':'cold_chain','equipment_id':'CHILL-01','temperature_c':12,'source':'demo'})
+        assert response.status_code==200
+        event_id=response.json()['event_id']
+        state=client.get('/api/state').json()
+        assert any(e['id']==event_id and e['active'] for e in state['event_history'])
+        actions={a['id']:a for a in state['history']}
+        effects=state['operations']['recent_effects']
+        assert effects
+        assert all(actions[e['action_id']]['payload']['source_event']==event_id for e in effects)
+        js=client.get('/static/command-center.js').text
+        assert 'function buildEffectGroups(s)' in js
+        assert 'data-ledger-group' in js
+        assert 'payload.source_event' in js
