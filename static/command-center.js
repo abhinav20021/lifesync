@@ -449,7 +449,7 @@ function bind(){
  $('voice-device').addEventListener('change',()=>voiceStage('voice-test-result','Device changed. Click Check microphone to test the selected input before starting Gemini voice.'));
  $('finish-voice').addEventListener('click',finishVoiceReport);
  $('voice-read-result').addEventListener('click',speakVoiceOutcome);
- $('voice-result-decisions').addEventListener('click',()=>{const to=voiceOutcome?.next_destination==='decisions'?'decisions':'evidence';if(to==='evidence')showEvidence('tasks');location.hash='#'+to;routeView();});
+ $('voice-result-decisions').addEventListener('click',()=>{const to=voiceOutcome?.next_destination==='decisions'?'decisions':'evidence';if(to==='evidence')showEvidence('work');location.hash='#'+to;routeView();});
  $('token-status').textContent=sessionStorage.getItem('lifesync_supervisor')?'Saved for session':'Not saved';
 }
 async function initialize(){
