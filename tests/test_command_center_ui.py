@@ -10,7 +10,10 @@ def test_command_center_only_feature_workspace(tmp_path):
         response = client.get('/')
         assert response.status_code == 200
         page = response.text
-        assert 'Incident command' in page
+        assert 'EVENT-TO-ACTION AI' in page
+        assert 'Incident command' not in page
+        assert 'Report store event' in page
+        assert 'Store event register' in page
         assert 'Six' not in page or 'specialist' in page.lower() # no fixed demo claim
         assert 'run-cascade' in page
         assert 'agent-grid' in page
@@ -43,7 +46,7 @@ def test_private_preview_login_css_remains_public(tmp_path):
     with TestClient(make_app(cfg)) as client:
         page = client.get('/login')
         assert page.status_code == 200
-        assert 'From one report to a coordinated response' in page.text
+        assert 'One store event. Every next action coordinated.' in page.text
         assert client.get('/static/login.css').status_code == 200
         assert client.get('/static/command-center.js').status_code == 401
 
@@ -75,3 +78,22 @@ def test_storepulse_name_and_accurate_next_step_ui(tmp_path):
         assert "View assigned tasks" in js
         assert "if(to==='evidence')showEvidence('work')" in js
         assert 'sandbox actions completed' not in js
+
+
+def test_event_to_action_sidebar_communicates_broader_scope(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'event-navigation.db')))) as client:
+        page=client.get('/').text
+        assert '<small>EVENT-TO-ACTION AI</small>' in page
+        assert 'Report store event' in page
+        assert 'Live operations' in page
+        assert 'AI coordination' in page
+        assert 'Approvals &amp; decisions' in page
+        assert 'Store records' in page
+        assert 'What changed, and what needs to happen?' in page
+        assert 'INCIDENT COMMAND' not in page
+        js=client.get('/static/command-center.js').text
+        assert "overview:'LIVE OPERATIONS'" in js
+        assert "report:'REPORT STORE EVENT'" in js
+        assert "decisions:'APPROVALS & DECISIONS'" in js
+        login=client.get('/static/login.html').text
+        assert 'EVENT-TO-ACTION AI' in login

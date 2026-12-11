@@ -4,6 +4,21 @@
 
 This is not a chatbot that blindly opens tickets. Workers report refrigeration faults, staffing gaps, supplier delays, peak demand, stock discrepancies, route delays, power outages, quality complaints, or safety hazards through voice (Gemini Live) or typed input. The backend checks known store context, recomputes shared dependencies, and proposes actions. Supervisor approval is mandatory for each side effect. All results are marked as simulation or verified external API results.
 
+## Vision: event-to-action coordination
+
+StorePulse Ops is not a ticketing tool. When a frontline worker or connected system reports a store event, it identifies affected work across inventory, fulfilment, staffing, suppliers, quality, and dispatch; applies policy-approved internal changes; and routes consequential changes to supervisors. The interface calls this **Event-to-Action AI**, rather than "Incident Command".
+
+**Implemented:** nine disruption/exception event types, internal task and stock-state changes in the synthetic demo store, plan revisions, Gemini voice intake when configured, and approval-gated actions. No real retailer integrations are enabled by default.
+
+**Next routine operating events to implement (not yet supported):**
+1. Short or damaged inbound shipment -> receiving variance, stock verification, replenishment and order-risk review.
+2. Pick-face stockout -> bin recount, reserve-stock lookup, order exceptions and any approved substitution.
+3. Packed order waiting for rider -> dispatch exception, rider capacity check, escalation and customer-message draft (approval only).
+4. Near-expiry or failed quality batch -> traceable isolation and qualified-person review; never auto-release or dispose.
+5. Shift opening/closing and missed handover -> unresolved-work carry-over, assignment confirmation, dated follow-ups.
+
+The day-to-day dark-store workflow behind these additions is receiving/put-away -> pick/pack -> rider handoff -> reconciliation and shift handover. Sources for product-domain grounding (not integrations or endorsements): [Business Standard dark-store visit](https://www.business-standard.com/companies/start-ups/inside-a-dark-store-the-unseen-hands-that-make-10-min-q-commerce-tick-125080601602_1.html), [dark-store operations field study](https://www.ijert.org/an-analytical-study-on-dark-store-operations-inventory-management-and-order-fulfilment-at-blinkit-ijertconv14is120001).
+
 ## Agentic upgrade: actual current behavior
 
 The primary `/api/agents/intake` route accepts one validated report, starts six concurrent specialist analyses (rules by default; Gemini structured outputs optionally), records a trace, generates a versioned plan and automatically commits **reversible internal synthetic actions**. The UI now calls this route. Only external or consequential Tier-2 proposals require supervisor approval; Tier-3 actions never execute. `/api/events` remains available for backwards-compatible manual approvals.

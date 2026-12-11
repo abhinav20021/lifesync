@@ -1,4 +1,4 @@
-/* StorePulse Ops — feature-branch incident command UI.
+/* StorePulse Ops — feature-branch event-to-action operations UI.
    Every metric, effect, proposal and agent event comes from the backend.
    Sample inputs are explicitly synthetic. No external integration is called here. */
 'use strict';
@@ -384,7 +384,7 @@ function finishVoiceReport(){
  voiceStage('voice-status','Audio turn submitted · Awaiting Gemini');
  voiceStage('voice-guidance','Gemini is processing your speech. If no reply arrives, the problem is upstream rather than browser capture; an alternative Live model may help.');
 }
-const VIEW_NAMES={overview:'SITUATION OVERVIEW',report:'REPORT DISRUPTION',agents:'AGENT ACTIVITY',decisions:'DECISION QUEUE',evidence:'STORE EVIDENCE',handover:'SHIFT HANDOVER'};
+const VIEW_NAMES={overview:'LIVE OPERATIONS',report:'REPORT STORE EVENT',agents:'AI COORDINATION',decisions:'APPROVALS & DECISIONS',evidence:'STORE RECORDS',handover:'SHIFT HANDOVER'};
 function routeView(){
  const requested=(location.hash||'#overview').slice(1);const key=VIEW_NAMES[requested]?requested:'overview';
  document.querySelectorAll('[data-workspace]').forEach(view=>{view.hidden=view.dataset.workspace!==key;});
