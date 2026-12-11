@@ -329,6 +329,33 @@ def department_for_action(kind):
     return ACTION_DEPARTMENTS.get(kind,'Operations')
 
 
+ACTION_EXECUTION_PRIORITY={
+    # Observe first; create a reliable record before dependent reviews or approvals.
+    'receipt_variance':0,'pick_face_observation':0,'expiry_batch_hold':0,
+    'rider_wait_record':0,'staffing_review':0,'coverage_review':0,
+    'inventory_hold':0,'ticket':0,
+    # Assess current capacity and assign checks based on the updated shared state.
+    'capacity_pressure_record':1,'receipt_recount':1,'pick_face_replenishment':1,
+    'expiry_rotation_task':1,'rider_dispatch_review':1,
+    'workload_review':1,'power_review':1,'cycle_count':1,
+    # Then coordinate dependent order reviews.
+    'order_review':2,'pick_face_order_review':2,'expiry_order_review':2,
+    'rider_order_review':2,'capacity_order_review':2,
+    'quality_review':2,'dispatch_review':2,
+    # Finally draft follow-ups and route any consequential decisions to supervisors.
+    'supplier_followup_draft':3,'pick_face_internal_notice':3,
+    'rider_handoff_draft':3,'chat':3,'continuity_review':3,'cross_event_review':3,
+    'receipt_supervisor_ack':4,'expiry_supervisor_ack':4,
+    'rider_supervisor_ack':4,'picking_priority_override':4
+}
+def sort_actions_by_dependencies(actions,active_events):
+    order={event['id']:i for i,event in enumerate(active_events)}
+    return sorted(actions,key=lambda a:(
+        order.get((a.get('payload') or {}).get('source_event'),len(order)),
+        ACTION_EXECUTION_PRIORITY.get(a['kind'],2),
+        a['event_key']))
+
+
 class AgentOrchestrator:
     def __init__(self, engine, bus, cfg, mock=None):
         self.engine=engine;self.bus=bus;self.cfg=cfg;self.guardian=PolicyGuardian();self.mock=mock
@@ -359,7 +386,7 @@ class AgentOrchestrator:
         agents=[SpecialistAgent(spec,gemini=self.gemini,mock=self.mock) for spec in AGENT_SPECS]
         findings=await asyncio.gather(*(agent.run(ctx,ev,self.bus,run_id) for agent in agents))
         self.bus.emit(run_id,'Incident Commander','started',specialists=len(findings))
-        proposed=snap['proposals'];previous=self.last_plan
+        proposed=sort_actions_by_dependencies(snap['proposals'],ev);previous=self.last_plan
         current={x['event_key']:x for x in proposed};old={x['event_key']:x for x in previous}
         diff={'added':[x for x in current if x not in old], 'removed':[x for x in old if x not in current],
               'changed':[x for x in current if x in old and (current[x]['title'],current[x]['payload'])!=(old[x]['title'],old[x]['payload'])]}
@@ -388,7 +415,6 @@ class AgentOrchestrator:
             self.bus.emit(run_id,'Coordination','queued',action_id=a['id'],
                           department=department_for_action(a['kind']),title=a['title'],
                           kind=a['kind'],event_id=eid)
-        for a in proposed:
             try:tier=self.guardian.check(a,ctx,self.cfg.external)
             except ValueError as exc:
                 blocked.append({'id':a['id'],'reason':str(exc)})
