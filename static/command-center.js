@@ -111,6 +111,11 @@ function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;
   const all=o.orders||[];const flagged=all.filter(x=>x.attention);const prioritized=all.filter(x=>x.priority==='expedite');const display=[...new Map([...prioritized,...flagged,...all].map(x=>[x.id,x])).values()];rows=`<div class="muted-line">${flagged.length} flagged for human review from ${all.length} sample orders. No customer order has been cancelled.</div><table class="data-table"><thead><tr><th>ORDER</th><th>SKU</th><th>REPORTED STATUS</th><th>DUE IN</th><th>ATTENTION</th><th>PICKING PRIORITY</th></tr></thead><tbody>${display.slice(0,18).map(x=>`<tr><td>${safe(x.id)}</td><td>${safe(x.sku)}</td><td>${safe(words(x.status))}</td><td>${safe(x.due_in_minutes)} min</td><td><span class="data-tag ${x.attention?'warn':'ok'}">${x.attention?'Needs review':'None'}</span></td><td><span class="data-tag ${x.priority==='expedite'?'warn':'ok'}">${x.priority==='expedite'?'Expedite (approved)':'Standard'}</span></td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='staff'){
   const x=o.staff||{};rows=`<table class="data-table"><thead><tr><th>ROLE</th><th>SCHEDULED</th><th>REPORTED ABSENT</th><th>AVAILABLE</th><th>COVERAGE</th></tr></thead><tbody><tr><td>Pickers</td><td>${x.pickers_scheduled??'—'}</td><td>${x.pickers_reported_absent??0}</td><td>${Math.max(0,(x.pickers_scheduled??0)-(x.pickers_reported_absent??0))}</td><td><span class="data-tag ${(x.pickers_reported_absent??0)?'warn':'ok'}">${safe(words(x.coverage))}</span></td></tr><tr><td>Cashiers</td><td>${x.cashiers_scheduled??'—'}</td><td>${x.cashiers_reported_absent??0}</td><td>${Math.max(0,(x.cashiers_scheduled??0)-(x.cashiers_reported_absent??0))}</td><td>Reported roster</td></tr></tbody></table><p class="helper">Workforce status is reported; no employees are reassigned by this agent.</p>`;
+  const load=o.capacity_pressure||[];
+  if(load.length)rows+=`<div class="muted-line" style="margin:16px 0 8px">Recent workload reports</div>
+  <table class="data-table"><thead><tr><th>ADDITIONAL ORDERS</th><th>AVAILABLE PICKERS</th><th>OPEN ORDERS</th><th>STATUS</th></tr></thead><tbody>
+  ${load.slice(-8).reverse().map(x=>`<tr><td>${safe(x.reported_extra_orders)}</td><td>${safe(x.pickers_available)}</td>
+  <td>${safe(x.existing_open_orders)}</td><td>${safe(words(x.status))}</td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='supply'){
   const x=o.inbound||{},del=o.deliveries||{};rows=`<table class="data-table"><thead><tr><th>SUPPLIER / ROUTE</th><th>STATUS</th><th>REPORTED DELAY</th><th>VERIFICATION</th></tr></thead><tbody>${Object.entries(x).map(([id,v])=>`<tr><td>${safe(v.name)} <span class="muted-text">${safe(id)}</span></td><td>${safe(words(v.eta_status))}</td><td>${v.eta_delay_minutes||0} min</td><td><span class="data-tag warn">Not supplier-confirmed</span></td></tr>`).join('')}<tr><td>Delivery routes</td><td>${del.active_routes??'—'} active</td><td>${del.reported_delays_minutes??0} min</td><td><span class="data-tag warn">Reported only</span></td></tr></tbody></table>`;
  }else{
@@ -207,6 +212,8 @@ const DEPARTMENT_ICON_PATHS={
  Supervisor:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
  Workforce:'<circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6M19 14c1.6.8 2 2 2 5v2"/>',
  Dispatch:'<path d="M3 6h11v11H3zM14 9h4l3 4v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/>',
+ Picking:'<path d="M5 9h14v10H5zM8 9V6h8v3M8 14h8"/>',
+ Delivery:'<path d="M3 6h11v11H3zM14 9h4l3 4v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/>',
  Maintenance:'<path d="M14 7a5 5 0 0 0-6 6L3 18l3 3 5-5a5 5 0 0 0 6-6l-3 3-3-3 3-3Z"/>',
  Safety:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 7v6M12 17h.01"/>',
  Quality:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
@@ -270,7 +277,7 @@ function renderCoordination(snapshot=state){
    return '<article class="coord-step" data-status="'+safe(step.phase)+'">'+
     '<div class="coord-step-index" title="'+safe(step.department)+'">'+departmentIcon(step.department)+'</div><div>'+
     '<span class="coord-dept">'+String(i+1).padStart(2,'0')+' · '+safe(step.department)+'</span><h3>'+safe(step.title)+'</h3>'+
-    '<p>'+safe(description)+'</p><button type="button" class="coord-inspect" data-coordination-inspect="'+safe(step.department)+'">Inspect record</button></div>'+
+    '<p>'+safe(description)+'</p><button type="button" class="coord-inspect" data-coordination-inspect="'+safe(step.department)+'" data-coordination-kind="'+safe(step.kind||'')+'">Inspect record</button></div>'+
     '<span class="coord-step-status">'+safe(coordinationStatus(step.phase))+'</span></article>';
  }).join(''):coordinationBusy?'<div class="coord-checking"><span class="coord-checking-spinner" aria-hidden="true"></span><div><strong>StorePulse is checking what needs to happen next</strong><p>Reading the shared store context and evaluating affected departments…</p></div></div>':'<div class="empty-block">Listening for a new report. No actions have been generated yet.</div>';
  $('coordination-review').hidden=!pending;
@@ -298,7 +305,12 @@ function renderDiff(){if(!currentDiff){$('diff-version').textContent='Awaiting n
  $('plan-conflicts').textContent=(currentDiff.conflicts||[]).join(' · ');
 }
 function explainKey(key){const k=String(key);const hit=(state?.history||[]).find(x=>x.event_key===k);return hit?.title||k.split(':').slice(-1)[0].replace(/_/g,' ');}
-function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));const active={equipment:k.has('cold_chain')||k.has('power_outage'),inventory:k.has('cold_chain')||k.has('stock_mismatch')||k.has('supplier_delay'),orders:k.has('cold_chain')||k.has('demand_spike')||k.has('courier_delay')||k.has('customer_complaint'),people:k.has('staff_absence')||k.has('demand_spike'),supplier:k.has('supplier_delay'),delivery:k.has('courier_delay')};
+function renderMap(s){const k=new Set((s.active_events||[]).map(e=>e.kind));const active={equipment:k.has('cold_chain')||k.has('power_outage'),
+ inventory:k.has('cold_chain')||k.has('stock_mismatch')||k.has('supplier_delay')||k.has('pick_face_empty')||k.has('near_expiry_batch')||k.has('receiving_shortage'),
+ orders:k.has('cold_chain')||k.has('demand_spike')||k.has('courier_delay')||k.has('customer_complaint')||k.has('pick_face_empty')||k.has('near_expiry_batch')||k.has('rider_handoff_delay')||k.has('peak_staff_gap'),
+ people:k.has('staff_absence')||k.has('demand_spike')||k.has('peak_staff_gap'),
+ supplier:k.has('supplier_delay')||k.has('receiving_shortage'),
+ delivery:k.has('courier_delay')||k.has('rider_handoff_delay')};
  const nodes=[['equipment','Equipment',85,50],['inventory','Inventory',287,50],['orders','Orders',490,50],['people','Workforce',85,165],['supplier','Suppliers',287,165],['delivery','Delivery',490,165]];const edges=[[0,1],[1,2],[3,2],[4,1],[5,2],[0,3]];
  $('consequence-map').innerHTML=`<svg viewBox="0 0 575 226" role="img" aria-label="Equipment, stock, orders, workforce, suppliers and delivery dependencies">${edges.map(([a,b])=>{const p=nodes[a],q=nodes[b],on=active[p[0]]&&active[q[0]];return `<path class="graph-edge ${on?'on':''}" d="M ${p[2]} ${p[3]} L ${q[2]} ${q[3]}" />`}).join('')}${nodes.map(([key,name,x,y])=>`<g><rect class="graph-node ${active[key]?'on':''}" x="${x-67}" y="${y-21}" width="134" height="53" rx="9"/><text class="node-name" x="${x}" y="${y+1}" text-anchor="middle">${safe(name)}</text><text class="node-sub" x="${x}" y="${y+17}" text-anchor="middle">${active[key]?'Review impacted':'No report'}</text></g>`).join('')}</svg>`;
 }
@@ -650,10 +662,12 @@ function bind(){
  $('coordination-review').addEventListener('click',()=>{location.hash='#decisions';routeView();});
  document.addEventListener('click',e=>{
   const btn=e.target.closest('[data-coordination-inspect]');if(!btn)return;
-  const to=({Receiving:'receiving',Inventory:'inventory',Fulfilment:'orders',
+  const kind=btn.dataset.coordinationKind||'';
+  const toOverride=kind.startsWith('pick_face')?'pickfaces':kind.startsWith('expiry')?'batches':kind.startsWith('rider_')?'handoffs':kind==='capacity_pressure_record'?'staff':null;
+  const to=toOverride||({Receiving:'receiving',Inventory:'inventory',Fulfilment:'orders',
              Replenishment:'work',Workforce:'staff',Dispatch:'supply',
              Maintenance:'work',Facilities:'work',Safety:'work',Quality:'work',
-             Operations:'work'})[btn.dataset.coordinationInspect];
+             Operations:'work',Picking:'pickfaces',Delivery:'handoffs'})[btn.dataset.coordinationInspect];
   if(btn.dataset.coordinationInspect==='Supervisor'){location.hash='#decisions';routeView();return;}
   showEvidence(to||'work');location.hash='#evidence';routeView();
  });
