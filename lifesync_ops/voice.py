@@ -62,6 +62,7 @@ def tools():
             'batch_id':{'type':'STRING','description':'Known batch BATCH-MILK-DEC or BATCH-CURD-DEC; confirm'},
             'days_until_expiry':{'type':'INTEGER','description':'Number of days until expiry explicitly reported'},
             'wait_minutes':{'type':'INTEGER','description':'Minutes a packed order has waited for a rider; do not guess'},
+            'order_id':{'type':'STRING','description':'Known packed order ORD-0029 or ORD-0030; confirm'},
             'route_id':{'type':'STRING'},
             'zone':{'type':'STRING'},
             'note':{'type':'STRING','description':'Short grounded worker report, no invented details'}

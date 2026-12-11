@@ -96,7 +96,7 @@ def test_shift_shortage_and_surge_updates_actual_workforce_and_queue(client):
     initial=snapshot(client)['operations']
     r=report(client,'peak_staff_gap',role='picker',affected_orders=65)
     o=snapshot(client)['operations']
-    assert o['metrics']['pickers_available']==2
+    assert o['metrics']['pickers_available']==2, (r['auto_executed'],[(a['kind'],a['status'],a.get('outcome')) for a in r['state']['proposals']])
     assert o['capacity_pressure'][-1]['reported_extra_orders']==65
     assert o['capacity_pressure'][-1]['pickers_available']==2
     assert o['capacity_pressure'][-1]['existing_open_orders']>0
