@@ -93,7 +93,7 @@ class OperationalWorld:
             s=upgrade_state(json.loads(row['value']));s['revision']=row['revision']
             s['metrics']=self.metrics(s)
             s['recent_effects']=[{'action_id':r['action_id'], 'at':r['happened_at'], **json.loads(r['effect'])}
-                for r in db.execute('SELECT * FROM ops_effects ORDER BY happened_at DESC LIMIT 18').fetchall()]
+                for r in db.execute('SELECT * FROM ops_effects ORDER BY happened_at DESC LIMIT 100').fetchall()]
             return s
 
     @staticmethod
