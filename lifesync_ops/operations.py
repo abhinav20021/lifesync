@@ -1,0 +1,169 @@
+"""Persistent sandbox store twin. These are REAL local transactions, NEVER external retail-system writes.
+
+Every effect is attributable to one authorized action. This module intentionally implements
+safe coordination changes only: inspection holds, review queues, work orders, tasks, notifications.
+It does not dispatch vehicles, transfer/dispose stock, issue refunds, or assess food safety.
+"""
+import json
+from uuid import uuid4
+from .store import now
+
+
+def initial_state():
+    return {
+        'site': 'Kondapur micro-fulfilment (SYNTHETIC PILOT)',
+        'assets': {
+            'CHILL-01': {'name':'Dairy chiller','condition':'operational','inspection':'not_requested'},
+            'CHILL-02': {'name':'Backup chiller','condition':'verification_required','inspection':'not_requested'},
+        },
+        'inventory': {
+            'MILK-1L': {'name':'Milk 1 L','on_hand':140,'held':0,'reorder_point':45,'zone':'CHILL-01'},
+            'CURD-500': {'name':'Curd 500 g','on_hand':60,'held':0,'reorder_point':22,'zone':'CHILL-01'},
+            'BREAD-400': {'name':'Bread 400 g','on_hand':85,'held':0,'reorder_point':25,'zone':'DRY-A'},
+            'EGGS-6': {'name':'Eggs (6 pack)','on_hand':72,'held':0,'reorder_point':24,'zone':'SHELF-B'},
+            'RICE-5KG': {'name':'Rice 5 kg','on_hand':55,'held':0,'reorder_point':18,'zone':'DRY-B'}
+        },
+        'staff': {'pickers_scheduled':3,'pickers_reported_absent':0,'cashiers_scheduled':2,'cashiers_reported_absent':0,'coverage':'normal'},
+        'inbound': {'DAIRY-07':{'name':'Dairy Supplier','eta_delay_minutes':0,'eta_status':'scheduled'}},
+        'deliveries': {'active_routes':4,'reported_delays_minutes':0,'customer_contact_requests':0},
+        'orders': [
+            {'id':f'ORD-{i:04d}', 'sku':('MILK-1L' if i%4==0 else 'CURD-500' if i%6==0 else 'BREAD-400' if i%3==0 else 'EGGS-6'),
+             'status':('picking' if i%5==0 else 'queued'),'attention':False,'due_in_minutes':12+(i%5)*6}
+            for i in range(1,29)
+        ],
+        'work_orders': [],'tasks': [],'notifications': [],'observations': [],'decisions': [],
+    }
+
+
+class OperationalWorld:
+    def __init__(self, store):
+        self.store=store
+        with store.db() as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS ops_world(
+                  store_id TEXT PRIMARY KEY, value TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS ops_effects(
+                  action_id TEXT PRIMARY KEY, happened_at TEXT NOT NULL, effect TEXT NOT NULL
+                );
+            ''')
+            db.execute('INSERT OR IGNORE INTO ops_world(store_id,value,revision) VALUES(?,?,0)',
+                       ('KONDAPUR-01',json.dumps(initial_state())))
+
+    def snapshot(self):
+        with self.store.db() as db:
+            row=db.execute('SELECT value,revision FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
+            s=json.loads(row['value']);s['revision']=row['revision']
+            s['metrics']=self.metrics(s)
+            s['recent_effects']=[{'action_id':r['action_id'], 'at':r['happened_at'], **json.loads(r['effect'])}
+                for r in db.execute('SELECT * FROM ops_effects ORDER BY happened_at DESC LIMIT 18').fetchall()]
+            return s
+
+    @staticmethod
+    def metrics(s):
+        inv=s['inventory'];orders=s['orders'];staff=s['staff']
+        return {
+            'held_units':sum(x['held'] for x in inv.values()),
+            'available_units':sum(x['on_hand']-x['held'] for x in inv.values()),
+            'orders_need_review':sum(bool(o['attention']) for o in orders),
+            'open_work_orders':sum(w['status']!='completed' for w in s['work_orders']),
+            'open_tasks':sum(t['status']=='open' for t in s['tasks']),
+            'internal_notifications':len(s['notifications']),
+            'pickers_available':max(0, staff['pickers_scheduled']-staff['pickers_reported_absent']),
+            'orders_total':len(orders),
+        }
+
+    def observe(self, event_id, kind, details):
+        """Log a reported event; does not mark equipment verified or perform operational action."""
+        with self.store.db() as db:
+            row=db.execute('SELECT value,revision FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
+            s=json.loads(row['value'])
+            s['observations'].append({'event_id':event_id,'kind':kind,'details':details,'at':now(),'verification':'reported_unverified'})
+            s['observations']=s['observations'][-40:]
+            db.execute('UPDATE ops_world SET value=?,revision=revision+1 WHERE store_id=?',(json.dumps(s),'KONDAPUR-01'))
+
+    def apply(self, action):
+        """Execute one approved workflow action against sandbox state and atomically log its effect."""
+        kind=action['kind'];p=action['payload'];aid=action['id'];changes=[]
+        with self.store.db() as db:
+            if db.execute('SELECT 1 FROM ops_effects WHERE action_id=?',(aid,)).fetchone():
+                raise ValueError('This approved action already changed the store twin')
+            row=db.execute('SELECT value FROM ops_world WHERE store_id=?',('KONDAPUR-01',)).fetchone()
+            s=json.loads(row['value']);t=now()
+            def task(label,category='operations',target='store'):
+                tid='TASK-'+uuid4().hex[:7].upper()
+                s['tasks'].append({'id':tid,'category':category,'target':target,'title':label,'status':'open','created_at':t,'source_action':aid})
+                changes.append('Opened task '+tid+': '+label)
+            def flag_orders(sku=None,zone=None):
+                n=0
+                for order in s['orders']:
+                    belongs=(sku is None or order['sku']==sku) and (zone is None or s['inventory'][order['sku']]['zone']==zone)
+                    if belongs and not order['attention']:
+                        order['attention']=True;n+=1
+                changes.append(f'Flagged {n} order(s) for human fulfilment review; none cancelled')
+            if kind=='ticket':
+                wid='WO-'+uuid4().hex[:7].upper()
+                s['work_orders'].append({'id':wid,'title':action['title'],'status':'open','asset':p.get('asset'),
+                                        'event':p.get('source_event'),'created_at':t,'source_action':aid})
+                changes.append('Created sandbox work order '+wid)
+            elif kind=='inventory_hold':
+                asset=p.get('asset','CHILL-01');n=0
+                for sku,entry in s['inventory'].items():
+                    if entry['zone']==asset:
+                        diff=entry['on_hand']-entry['held'];entry['held']=entry['on_hand'];n+=max(0,diff)
+                s['assets'][asset]['inspection']='requested';
+                changes.append(f'Placed {n} additional physical-stock units on digital inspection hold in the sandbox')
+                task('Qualified staff to check temperatures and follow site food-safety procedure','quality',asset)
+            elif kind in ('order_review','order_exception','quality_review'):
+                flag_orders(sku=p.get('sku'),zone=p.get('asset'))
+                task(action['title'],'orders',p.get('sku') or p.get('asset') or 'orders')
+            elif kind in ('staffing_review','coverage_review'):
+                role=p.get('role','picker')
+                if role=='picker':s['staff']['pickers_reported_absent']=min(s['staff']['pickers_scheduled'],s['staff']['pickers_reported_absent']+1)
+                elif role=='cashier':s['staff']['cashiers_reported_absent']=min(s['staff']['cashiers_scheduled'],s['staff']['cashiers_reported_absent']+1)
+                s['staff']['coverage']='review_required'
+                changes.append('Updated sandbox shift coverage status; no employee reassigned')
+                task(action['title'],'staffing',role)
+            elif kind in ('stock_review','replenishment_review'):
+                supplier=p.get('supplier_id')
+                if supplier in s['inbound']:
+                    s['inbound'][supplier]['eta_delay_minutes']=p.get('delay_minutes',0)
+                    s['inbound'][supplier]['eta_status']='reported_pending_supplier_confirmation'
+                    changes.append('Updated *reported* supplier ETA in sandbox; not confirmed by supplier')
+                task(action['title'],'replenishment',supplier or p.get('sku','inventory'))
+            elif kind=='cycle_count':
+                sku=p.get('sku','MILK-1L')
+                task('Count '+sku+' on shelf and reconcile with recorded inventory','inventory',sku)
+                changes.append('Opened cycle-count task; book stock unchanged until count verified')
+            elif kind in ('dispatch_review','route_review'):
+                delay=int(p.get('delay_minutes',0))
+                s['deliveries']['reported_delays_minutes']=max(s['deliveries']['reported_delays_minutes'],delay)
+                changes.append('Updated reported route disruption; no driver rerouted or customer notified')
+                task(action['title'],'dispatch',p.get('route_id','ROUTE-02'))
+            elif kind=='workload_review':
+                task(action['title'],'workforce','picking')
+                changes.append('Created peak-demand triage work; no shifts changed')
+            elif kind=='safety_review':
+                task(action['title'],'safety',p.get('zone','AISLE-03'))
+                changes.append('Safety inspection requested; no automatic clearance or equipment operation')
+            elif kind=='power_review':
+                task(action['title'],'facilities','power_supply')
+                changes.append('Facilities check queued; power system not remotely controlled')
+            elif kind in ('cross_event_review','continuity_review'):
+                task(action['title'],'incident_command','store')
+                changes.append('Opened cross-event continuity case for supervisor; no automatic mitigation')
+            elif kind=='chat':
+                msg={'id':'NOTE-'+uuid4().hex[:7].upper(),'channel':'sandbox_inbox',
+                     'text':p.get('text',action['title']),'source_action':aid,'created_at':t,'delivery':'local_only'}
+                s['notifications'].append(msg)
+                changes.append('Added message to INTERNAL demonstration inbox (not sent to Google Chat)')
+            elif kind=='call':
+                task('Contact technician and verify acknowledgement','contact',p.get('recipient','tech'))
+                changes.append('Created contact request; no telephone call placed')
+            else:
+                raise ValueError('No sandbox handler for '+kind)
+            effect={'kind':kind,'changes':changes,'source_action':aid,'at':t}
+            db.execute('UPDATE ops_world SET value=?,revision=revision+1 WHERE store_id=?',(json.dumps(s),'KONDAPUR-01'))
+            db.execute('INSERT INTO ops_effects(action_id,happened_at,effect) VALUES(?,?,?)',(aid,t,json.dumps(effect)))
+            self.store.audit(db,'ops.sandbox_effect',aid,'; '.join(changes)[:420])
+            return effect

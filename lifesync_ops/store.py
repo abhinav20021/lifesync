@@ -146,3 +146,16 @@ class Store:
     def audit_log(self,limit=100):
         with self.db() as c:
             return [dict(row) for row in c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
+
+    def reset_demo(self):
+        """Explicit supervisor action: clear synthetic store pilot state, never real integrations."""
+        from .operations import initial_state
+        with self.db() as c:
+            c.execute('DELETE FROM events')
+            c.execute('DELETE FROM actions')
+            c.execute('DELETE FROM audit')
+            c.execute('DELETE FROM ops_effects')
+            c.execute('UPDATE metadata SET version=0 WHERE store_id=?',('KONDAPUR-01',))
+            c.execute('UPDATE ops_world SET value=?, revision=0 WHERE store_id=?',
+                      (json.dumps(initial_state()),'KONDAPUR-01'))
+            self.audit(c,'demo.reset','KONDAPUR-01','Supervisor reset the SYNTHETIC store scenario')

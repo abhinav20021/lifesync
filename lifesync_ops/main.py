@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse,Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
 from .config import Config,config as default_config
-from .engine import CONTEXT,STORE_ID,Engine,EventInput
+from .engine import CONTEXT,STORE_ID,Engine,EventInput,EVENT_LABELS
 from .store import Store
 from .integrations import execute,IntegrationError,twiml_call,validate_twilio
 from .voice import live_socket
@@ -113,6 +113,7 @@ def make_app(cfg:Config|None=None):
         return {'mode':'LIVE_EXTERNAL' if cfg.external else 'SIMULATED_EXTERNAL',
                 'voice_enabled':cfg.gemini_ready,'text_enabled':cfg.gemini_ready,
                 'supervisor_configured':cfg.supervisor_ready,'model':cfg.live_model,
+                'event_types':EVENT_LABELS,'store_twin':'SANDBOX_PERSISTED',
                 'notice':'PASSWORD-PROTECTED STAGING PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.' if cfg.public_deployment else 'LOCAL PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.'}
 
     @app.get('/api/context')
@@ -133,13 +134,15 @@ def make_app(cfg:Config|None=None):
             from google.genai import types
             client=(genai.Client(vertexai=True,project=cfg.cloud_project,location=cfg.cloud_location)
                     if cfg.use_google_cloud else genai.Client(api_key=cfg.gemini_key))
-            prompt=('Convert the following frontline report into ONE typed JSON event. '
-                    'Use only facts explicitly stated; do not invent equipment ID, employee role, supplier ID, '
-                    'temperature or delay minutes. Null for unknown. Existing assets CHILL-01, CHILL-02; '
-                    'supplier DAIRY-07. Kinds cold_chain, staff_absence, supplier_delay. '
-                    'Do not include personnel medical information. '
-                    'If required IDs are unknown, return null and the form will request clarification. '
-                    'Reply JSON matching schema. Worker report: '+inp.text)
+            prompt=('Extract ONE event from this frontline retail report. This is structured intake only, '
+                    'not authorization to alter inventory or contact people. Never invent any field. '
+                    'Supported kinds: '+', '.join(EVENT_LABELS)+'. Valid equipment CHILL-01, CHILL-02; '
+                    'supplier DAIRY-07; products MILK-1L, CURD-500, BREAD-400, EGGS-6, RICE-5KG; '
+                    'route ROUTE-02; zones AISLE-03, LOADING-BAY. '
+                    'Staff role: cashier, picker, stock_associate. Return explicit numerical delay, '
+                    'temperature, demand volume only if stated. If a required field is unknown, use null '
+                    'and explain uncertainty in note; event validation will ask for clarification. '
+                    'Do not include personal health details. Return JSON matching typed schema. Report: '+inp.text)
             r=client.models.generate_content(model=cfg.text_model,contents=prompt,
                     config=types.GenerateContentConfig(response_mime_type='application/json',
                                                        response_schema=EventInput))
@@ -167,11 +170,23 @@ def make_app(cfg:Config|None=None):
             if reserved['version'] != store.version(reserved['store_id']):
                 raise IntegrationError('Operational context changed after authorization; action aborted')
             status,outcome=execute(reserved,cfg)
+            # Persistent SANDBOX store effects are real local data mutations, distinct from
+            # optional enterprise APIs and phone calls (never implied successful by these).
+            effect=engine.world.apply(reserved)
+            outcome['sandbox_effect']=effect
+            outcome['sandbox_state_changed']=True
         except Exception as exc:
             store.finish(action_id,'failed',{'error':str(exc)[:300],'external':cfg.external})
             raise HTTPException(502,'Action failed: '+str(exc)[:300]) from exc
         store.finish(action_id,status,outcome)
         return {'action':store.action(action_id),'note':'Actual results are distinguished from simulation.'}
+
+    @app.post('/api/demo/reset')
+    def demo_reset(x_supervisor_token:str|None=Header(None)):
+        supervisor(x_supervisor_token)
+        if cfg.external:raise HTTPException(409,'Reset disabled with live external actions enabled')
+        store.reset_demo()
+        return {'status':'reset','state':engine.snapshot()}
 
     @app.websocket('/ws/live')
     async def voice_ws(ws:WebSocket):

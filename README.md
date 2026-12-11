@@ -2,7 +2,7 @@
 
 **One disruption. Every dependency.** A single-store, test-data MVP for the *Build with Google Gemini* prototype phase.
 
-This is not a chatbot that blindly opens tickets. Workers report cold-chain faults, staff absences, or supplier delays through voice (Gemini Live) or typed input. The backend checks known store context, recomputes shared dependencies, and proposes actions. Supervisor approval is mandatory for each side effect. All results are marked as simulation or verified external API results.
+This is not a chatbot that blindly opens tickets. Workers report refrigeration faults, staffing gaps, supplier delays, peak demand, stock discrepancies, route delays, power outages, quality complaints, or safety hazards through voice (Gemini Live) or typed input. The backend checks known store context, recomputes shared dependencies, and proposes actions. Supervisor approval is mandatory for each side effect. All results are marked as simulation or verified external API results.
 
 ## Run locally
 
@@ -17,7 +17,7 @@ uv sync --group dev
 uv run uvicorn lifesync_ops.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000**. Click three example events one by one, review the dependent action plan, and approve actions using the supervisor token in `.env`. When external integrations are disabled, no calls/messages are made. All actions are explicitly labeled `SIMULATION` or `WORKFLOW_ONLY`.
+Open **http://127.0.0.1:8000**. Choose from nine sample event types, review the dependent action plan, and approve actions using the supervisor token in `.env`. When external integrations are disabled, no calls/messages are made. External actions are explicitly labeled `SIMULATION` or `WORKFLOW_ONLY`, while approved actions also commit verifiable changes to the **synthetic store database** (inspection holds, order flags, tasks, internal inbox, ETA reports and work orders). This is not a real POS or third-party integration.
 
 For a real Gemini voice test, use `localhost` or HTTPS to allow the microphone. Set `GEMINI_API_KEY` (or use Google Cloud credentials as below), click **Start live voice**, and describe, for example:
 
@@ -27,13 +27,13 @@ Confirm the draft on-screen; the voice model **cannot execute any external actio
 
 **Google Cloud credit path:** Run `gcloud auth application-default login`, and set `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT=<your project>`, and `GOOGLE_CLOUD_LOCATION=us-central1` in `.env`. Enable the Gemini model API in the billed Cloud project. Use **either** the key path or Cloud authentication path; platform model availability may vary by region. The SDK supports Live API through `genai.Client(vertexai=True, project=..., location=...)`.
 
-## MVP demo sequence — interrelated events
+## MVP demo sequence — interrelated events and visible consequences
 
-1. **Cooling failure**: click `Cooling issue` then confirm. Observe proposals for maintenance ticket, inspection hold, technician contact and order review.
-2. **Staff shortage**: click `Shift gap` then confirm. Observe a new plan version and *combined* risk that remediation is short-staffed. Earlier unapproved actions are `superseded`.
-3. **Supplier delay**: click `Supplier delay` then confirm. Observe combined cold-chain + replenishment + staffing risk; agent proposes store-wide continuity review.
-4. **Supervisor gate**: approve *one* action at a time; observe exact mode, timestamp and outcome.
-5. **Recovery**: mark an event resolved (supervisor only); the plan changes without silently reversing completed actions.
+1. **Cooling failure**: record `Cooling fault` and approve the inspection hold. Watch `200 units held` appear on the live store twin (synthetic dairy inventory). Approve the order review to see affected synthetic orders flagged, without cancelling any.
+2. **Staff shortage**: record `Staff no-show`. Observe a new plan version and overlap with cooling fault. Approve coverage review: available pickers change from 3 to 2 and a staffing task appears.
+3. **Supplier delay**: record `Inbound delay`. Approve reported ETA review to see +180 minutes appear against supplier DAIRY-07; this is a report, not a supplier-verified time. Review the compound continuity case.
+4. **Other scenarios**: inject stock mismatch (cycle count and flagged orders), demand surge (capacity task), courier delay (dispatch task), power outage (facilities task), quality complaint (quality review), and safety hazard (site inspection).
+5. **Recovery**: mark an event resolved (supervisor only); the plan changes without silently reversing completed inspection holds. Use `Reset test store` to begin a clean demonstration.
 
 ## APIs and what they really do
 
@@ -41,12 +41,13 @@ Confirm the draft on-screen; the voice model **cannot execute any external actio
 |---|---|
 | Realtime speech, interruptions, multilingual voice | Gemini Live bridge implemented; requires Google credentials and manual integration test |
 | Typed language event extraction | Gemini JSON schema; requires credentials |
-| Store, assets, suppliers, workers, order count | Clearly-labeled synthetic fixtures (not an enterprise integration) |
+| Store, assets, suppliers, workers, orders | Real persisted updates in a **clearly labeled synthetic store twin** (not connected to a real retailer) |
 | Dependency planner, versioned plan, audit, approvals | Tested locally, fully implemented |
 | ServiceNow incident creation | Real Table API adapter gated by credentials and explicit `ENABLE_EXTERNAL_ACTIONS=true` |
 | Google Chat notifications | Real incoming webhook adapter, one-way, requires Workspace Chat space webhook |
 | Technician calls | Twilio optional; must have number allowlist, HTTPS callbacks and recipient agreement; keypad confirmation |
-| Inventory/quarantine/disposal/real staff dispatch/order cancellation | **Not automated**. Actions create supervisor-review tasks only |
+| Synthetic inventory holds, order review flags, ETA reports, staffing tasks, work orders | **Committed to the sandbox database** after supervisor authorization; real POS and workforce management are NOT modified |
+| Real stock disposal/transfer, technician dispatch, order cancellation, refunds | **Not automated**; requires site checks, permissions and actual enterprise connectors |
 
 With real integrations use proper enterprise SSO/role assertions, secrets storage, event identity, TLS, RBAC, webhook verification, and idempotency/retry policies before deploying in a live store. This is deliberately a **localhost pilot** with a supervisor token, not production-grade identity management. Use only non-sensitive test data and authorized test recipients. Obtain consent and verify carrier compliance before placing calls.
 
@@ -72,7 +73,9 @@ The tests use local SQLite temp directories and a synthetic store, and assert st
 
 `engine.py` — typed events + deterministic cross-event plan
 
-`store.py` — SQLite state, action versioning and audit
+`store.py` — SQLite event ledger, action versioning, audit and reset
+
+`operations.py` — persistent sandbox store twin, approved effects and transaction log
 
 `voice.py` — Gemini Live speech bridge, **draft-only** tool
 
@@ -101,3 +104,12 @@ The root `Dockerfile` and `railway.json` allow deployment from a GitHub reposito
 **Security boundaries:** Staging login gates the UI, static assets, API routes and voice WebSocket. Twilio callback routes are publicly accessible *only* because requests require a verified provider signature. The `/healthz` endpoint reveals no state. This is a password-protected team demo, not enterprise SSO/RBAC, and must not be used with sensitive production data. HTTPS is required for the secure session cookie. Single-worker SQLite is deliberate for a small demo. A Railway volume is recommended if you want the state to survive redeploys.
 
 For deployment from a workstation already logged into Railway CLI, run `railway init` then `railway up` in this folder, configure variables and networking as above. **This archive does not constitute a live deployment; check the service's public URL and health status after deployment.**
+
+## Demo honesty and staging limitations
+
+- The **live store twin is a real transactional SQLite simulation**. When an action is approved, the database is updated and subsequent API requests display its new state. No hidden predetermined result cards are used.
+- External service integrations only run after the relevant credentials, allowlists and `ENABLE_EXTERNAL_ACTIONS=true` are set. An internal message is labeled **LOCAL ONLY** until an external API confirms delivery.
+- Gemini Live is a real bridge but needs configured Google Cloud/model credentials. Seeded examples are rule-based, not falsely represented as speech interpretation.
+- Render free-tier storage at `/tmp` is ephemeral; data may reset after restarts or redeploys. Pilot state is shared within the password-protected staging instance.
+- `GET /api/state` includes `operations` (inventory, orders, staff, ETAs, notifications, work orders, effects) and action version; `POST /api/demo/reset` is supervisor-protected and disabled if real external actions are on.
+- Use the new `tests/test_operations_live.py` regression tests to prove that every safe action creates a persisted effect, while stale/unauthorized actions cannot mutate state.

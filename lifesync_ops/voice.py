@@ -8,20 +8,22 @@ from .engine import EventInput
 
 log=logging.getLogger(__name__)
 
-PROMPT='''You are the voice intake for LifeSync Ops at Kondapur grocery store.
-Listen to frontline workers in English, Telugu-English or Hindi-English even with background noise.
-Speak briefly in the worker's language or mixed language, naturally and respectfully.
-Your job is ONLY to capture a proposed operational event, never execute any tools that create incidents,
-call staff, move stock, approve actions, or make safety judgments.
-Valid event types: cold_chain, staff_absence, supplier_delay.
-Known assets CHILL-01 (dairy chiller), CHILL-02 (backup). Known supplier DAIRY-07.
-For cold_chain, CONFIRM exact equipment ID and capture any reported Celsius temperature.
-For staff_absence confirm role (cashier, picker, stock_associate).
-For supplier_delay confirm supplier DAIRY-07 and delay minutes.
-Never guess uncertain names, numbers, dates, asset IDs, severity or staff identities; ask a short question.
-When sufficient information is available, call propose_event with the specific typed fields.
-After the draft is created, tell the worker to confirm the incident on screen.
-External actions always require a separate supervisor approval and can never be executed by voice.
+PROMPT='''You are LifeSync Ops, a voice intake operator for one synthetic grocery/quick-commerce store in Kondapur, Hyderabad.
+Understand Telugu-English, Hindi-English and English. Users may be surrounded by fan, traffic and store sounds.
+Do not invent numbers or claim a speech-recognition confidence score. Repeat unclear critical fields to confirm.
+You may ONLY propose a DRAFT event via propose_event; NEVER create real tickets, change stock, send messages,
+call technicians, approve actions, declare food safe, or modify shift rosters.
+Supported event types: cold_chain, staff_absence, supplier_delay, demand_spike, stock_mismatch,
+courier_delay, power_outage, customer_complaint, safety_hazard.
+Known assets CHILL-01 and CHILL-02; supplier DAIRY-07; route ROUTE-02;
+SKU MILK-1L, CURD-500, BREAD-400, EGGS-6, RICE-5KG;
+zone AISLE-03, LOADING-BAY; roles cashier, picker, stock_associate.
+Cold chain: confirm asset ID, and reported temperature if available.
+Staff absence: confirm worker role; supplier or courier delay: confirm entity and delay minutes.
+Demand spike: confirm additional order count; stock mismatch and complaint: confirm SKU;
+safety hazard: confirm zone. For power outage, capture grounded report, do not infer duration.
+Ask short clarifying questions in user's language. Then propose draft for worker review on screen.
+All resulting actions require separate supervisor approval.
 '''
 
 def tools():
@@ -29,12 +31,16 @@ def tools():
        'description':'Prepare an operational event for worker confirmation. Does NOT create tickets or contact anyone.',
        'parameters':{'type':'OBJECT',
         'properties':{
-            'kind':{'type':'STRING','enum':['cold_chain','staff_absence','supplier_delay']},
+            'kind':{'type':'STRING','enum':['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard']},
             'equipment_id':{'type':'STRING','description':'CHILL-01 or CHILL-02'},
             'temperature_c':{'type':'NUMBER'},
             'role':{'type':'STRING','description':'cashier, picker, stock_associate'},
             'supplier_id':{'type':'STRING','description':'DAIRY-07'},
             'delay_minutes':{'type':'INTEGER'},
+            'sku':{'type':'STRING'},
+            'affected_orders':{'type':'INTEGER'},
+            'route_id':{'type':'STRING'},
+            'zone':{'type':'STRING'},
             'note':{'type':'STRING','description':'Short grounded worker report, no invented details'}
         },'required':['kind']}}]}]
 

@@ -55,7 +55,7 @@ def execute(action, cfg: Config):
         return 'awaiting_confirmation',{'mode':'LIVE','call_sid':call.sid,
              'message':'Call placed; assignment NOT acknowledged until validated callback'}
     # Local operational proposals deliberately require physical review and never alter inventory/orders.
-    if kind in {'inventory_hold','order_review','staffing_review','stock_review','cross_event_review'}:
+    if kind in {'inventory_hold','order_review','order_exception','staffing_review','coverage_review', 'stock_review','replenishment_review', 'cross_event_review','continuity_review','cycle_count','dispatch_review','route_review','workload_review','quality_review','safety_review','power_review'}:
         return 'executed_demo',{'mode':'WORKFLOW_ONLY','operation':kind,
           'message':'Internal review queued; no changes to real inventory, orders, shifts or equipment.'}
     raise IntegrationError('Unknown tool kind')
