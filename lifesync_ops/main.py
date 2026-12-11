@@ -84,7 +84,7 @@ def make_app(cfg:Config|None=None):
             if len(recent)>=60:
                 return JSONResponse({'detail':'Rate limit exceeded'},status_code=429)
             recent.append(now_time)
-        if cfg.public_deployment and p not in ('/healthz','/readyz','/login') and not p.startswith('/twilio/') and p!='/api/events/webhook':
+        if cfg.public_deployment and p not in ('/healthz','/readyz','/login','/static/login.css') and not p.startswith('/twilio/') and p!='/api/events/webhook':
             if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
                 if p=='/' and request.method=='GET':
                     response=RedirectResponse('/login',status_code=303)

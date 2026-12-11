@@ -34,3 +34,15 @@ def test_new_interface_backend_action_still_changes_store(tmp_path):
         snapshot=client.get('/api/state').json()
         assert snapshot['operations']['metrics']['held_units']==200
         assert snapshot['operations']['metrics']['orders_need_review']>0
+
+
+def test_private_preview_login_css_remains_public(tmp_path):
+    cfg = Config(db_path=str(tmp_path/'private.db'), public_deployment=True,
+                 app_password='a' * 24, session_secret='b' * 40,
+                 supervisor_token='c' * 32)
+    with TestClient(make_app(cfg)) as client:
+        page = client.get('/login')
+        assert page.status_code == 200
+        assert 'From one report to a coordinated response' in page.text
+        assert client.get('/static/login.css').status_code == 200
+        assert client.get('/static/command-center.js').status_code == 401
