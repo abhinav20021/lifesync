@@ -61,3 +61,13 @@
  .sidebar .main-report-link{margin:0;}
  .topbar{min-height:43px;}
 }
+
+/* Voice diagnostics: input device selector and local recording test. */
+.voice-input-setup{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:12px 0 8px}
+.voice-input-setup label{flex:1 1 230px;color:#546672;font-size:12px;font-weight:650}
+.voice-input-setup select{display:block;width:100%;margin-top:5px;padding:9px;border:1px solid #bbc9d1;border-radius:8px;background:#fff;color:#183140}
+.voice-input-setup .voice-processing{display:flex;align-items:center;gap:7px;white-space:normal;flex:1 1 210px;padding:9px 0}
+.voice-input-setup .voice-processing input{width:auto;flex:0 0 auto;margin:0}
+#voice-play-test{flex:0 0 auto}
+#voice-test-result,#voice-transport{margin-top:6px}
+#voice-meter-fill{transition:width 70ms linear}

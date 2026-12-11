@@ -30,6 +30,8 @@ let refreshTimer=null;
 let info=null,state=null,selectedEvidence='inventory',activeRun='',traceEvents=[],agentResults={},currentDiff=null,undoInterval=null,undoRun=null,noticeTimeout=null;
 let socket=null,micCtx=null,playCtx=null,micStream=null,worklet=null,players=[],playCursor=0,activeSubmit=false;
 let voiceModelReady=false,voicePacketCount=0,voiceError='',silentSink=null,lastVoiceLevel=0,voiceTalkStarted=false;
+let voiceTransmitted=0,voiceNonSilent=0,voiceLastSpeechAt=0,voiceStartedAt=0,voiceLastResponseAt=0;
+let voiceSignalWatch=null,voicePaused=false,voiceTestAudio=null,voiceTestInProgress=false,voiceNoInputReported=false;
 
 async function api(url,method='GET',body=null,supervisor=false){
  const headers={};if(method!=='GET')headers['Content-Type']='application/json';
@@ -132,23 +134,92 @@ function playback(b64){if(!playCtx)return;const raw=Uint8Array.from(atob(b64),c=
 function stopPlayback(){players.forEach(p=>{try{p.stop()}catch{}});players=[];if(playCtx)playCursor=playCtx.currentTime;}
 function voiceStage(id,text){const node=$(id);if(node)node.textContent=text;}
 function voiceFailure(message){voiceError=message;const node=$('voice-problem');if(node){node.hidden=false;node.textContent=message;}voiceStage('voice-status',message);notice(message,true,false);}
+// Microphone permission is not proof that a usable signal exists.
+function micConstraints(){
+ const id=$('voice-device')?.value||'';
+ const raw=Boolean($('voice-raw')?.checked);
+ return {audio:{channelCount:1,...(id?{deviceId:{exact:id}}:{}),
+   echoCancellation:!raw,noiseSuppression:!raw,autoGainControl:!raw}};
+}
+function signalPercent(rms){
+ if(!Number.isFinite(rms)||rms<=0.00002)return 0;
+ return Math.min(100,Math.max(1,Math.round((20*Math.log10(rms)+60)*2)));
+}
+async function listMicrophoneDevices(){
+ const select=$('voice-device');if(!select||!navigator.mediaDevices?.enumerateDevices)return;
+ const preferred=select.value;
+ const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+ select.replaceChildren(new Option('System default microphone',''));
+ devices.forEach((device,i)=>{if(device.deviceId)select.add(new Option(device.label||('Microphone '+(i+1)),device.deviceId));});
+ if([...select.options].some(option=>option.value===preferred))select.value=preferred;
+ voiceStage('voice-source','Available microphone sources: '+devices.length+'. Selected: '+(select.selectedOptions[0]?.textContent||'System default')+'.');
+}
+function micCaptureDetails(stream){
+ const track=stream.getAudioTracks()[0];if(!track)return;
+ const settings=track.getSettings?.()||{};
+ voiceStage('voice-source','Captured from: '+(track.label||'Unnamed input')+' · '+(settings.sampleRate||'device')+' Hz · '+(track.enabled?'enabled':'disabled')+' · '+(track.muted?'MUTED':'unmuted'));
+}
 async function checkVoiceReadiness(){
- voiceStage('check-websocket',socket?.readyState===WebSocket.OPEN?'Connected':'Not connected');
- voiceStage('check-gemini',voiceModelReady?'Session ready':info?.voice_enabled?'Configured, not verified':'Credentials absent');
- const secure=window.isSecureContext||location.hostname==='localhost';
- if(!secure){voiceStage('check-mic','HTTPS required');voiceFailure('Microphone access requires HTTPS or localhost.');return;}
- if(!navigator.mediaDevices?.getUserMedia){voiceStage('check-mic','Unsupported browser');voiceFailure('This browser does not expose microphone capture. Try recent Chrome or Edge.');return;}
- if(!window.AudioWorkletNode){voiceStage('check-mic','AudioWorklet unavailable');voiceFailure('AudioWorklet support is required for 16 kHz PCM streaming. Try recent Chrome or Edge.');return;}
+ if(socket){voiceFailure('Stop the Gemini session before testing or switching your microphone.');return;}
+ if(voiceTestInProgress)return;
+ voiceTestInProgress=true;voiceTestAudio=null;$('voice-play-test').disabled=true;
+ voiceStage('voice-test-result','Listening locally for 4 seconds. Speak continuously into the selected microphone.');
+ voiceStage('check-capture','Testing actual samples…');
+ voiceStage('check-websocket','Not needed for local mic test');
+ voiceStage('check-gemini','Not needed for local mic test');
+ $('voice-problem').hidden=true;
+ let stream,context,node,sink;let packets=0,nonSilent=0,peak=0;
+ const chunks=[];
  try{
-  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-  stream.getTracks().forEach(track=>track.stop());
+  if(!window.isSecureContext&&!['localhost','127.0.0.1'].includes(location.hostname))throw Error('HTTPS is required for microphone capture.');
+  if(!navigator.mediaDevices?.getUserMedia||!window.AudioWorkletNode)throw Error('Browser does not support getUserMedia and AudioWorklet. Use recent Chrome or Edge.');
+  stream=await navigator.mediaDevices.getUserMedia(micConstraints());
+  await listMicrophoneDevices();micCaptureDetails(stream);
   voiceStage('check-mic','Permission granted');
-  voiceStage('check-capture','Ready to stream');
-  voiceStage('voice-guidance',info?.voice_enabled?'Microphone permission works. Select Voice & image and press Start microphone to verify the Gemini session.':'Microphone works, but the server has no confirmed Gemini credentials. Add them in the preview Render service.');
- }catch(e){
-  const help=e.name==='NotAllowedError'?'Microphone permission denied. In Chrome or Edge, use the lock/site controls in the address bar to allow microphone access, then reload.':e.name==='NotFoundError'?'No input microphone detected. Connect a microphone and choose it in browser settings.':`Microphone test failed: ${e.message}`;
-  voiceStage('check-mic',e.name||'Permission error');voiceFailure(help);
+  const track=stream.getAudioTracks()[0];
+  if(!track||track.muted||!track.enabled)throw Error('Microphone device is disabled or muted. Check the operating system microphone input settings.');
+  context=new AudioContext();await context.resume();
+  await context.audioWorklet.addModule('/static/pcm-worklet.js?v=voice-check-2');
+  node=new AudioWorkletNode(context,'lifesync-microphone');
+  sink=context.createGain();sink.gain.value=0;
+  context.createMediaStreamSource(stream).connect(node);node.connect(sink);sink.connect(context.destination);
+  node.port.onmessage=e=>{
+   if(e.data instanceof ArrayBuffer){packets++;chunks.push(new Int16Array(e.data));}
+   else if(e.data?.type==='level'){
+    const rms=e.data.rms||0;peak=Math.max(peak,e.data.peak||0);
+    if(rms>=0.0018)nonSilent++;
+    const pct=signalPercent(rms);$('voice-meter-fill').style.width=pct+'%';
+    voiceStage('voice-chunks',packets+' packets · '+nonSilent+' with signal');
+   }
+  };
+  await new Promise(resolve=>setTimeout(resolve,4000));
+  const total=chunks.reduce((n,c)=>n+c.length,0);
+  const pcm=new Int16Array(total);let offset=0;
+  for(const x of chunks){pcm.set(x,offset);offset+=x.length;}
+  voiceTestAudio=pcm;$('voice-play-test').disabled=total===0;
+  if(nonSilent>=3){
+   voiceStage('check-capture','Speech signal detected');
+   voiceStage('voice-test-result','Mic test passed: '+nonSilent+' non-silent frames; peak '+Math.round(peak*100)+'%. Click Listen to hear your recording, then start Gemini voice.');
+  }else{
+   voiceStage('check-capture','SILENCE detected');
+   voiceStage('voice-test-result','Captured '+packets+' PCM frames but almost no sound. Select another microphone, unmute it in system settings and repeat this test.');
+   voiceFailure('Microphone input is silent even though permission was granted. Check the selected input device and OS mute settings.');
+  }
+ }catch(e){voiceStage('check-capture','Input test failed');voiceFailure((e.name||'Mic')+': '+e.message);}
+ finally{
+  try{node?.disconnect();sink?.disconnect();}catch{}
+  stream?.getTracks().forEach(t=>t.stop());
+  if(context)try{await context.close();}catch{}
+  voiceTestInProgress=false;
  }
+}
+async function playTestAudio(){
+ if(!voiceTestAudio?.length)return;
+ const ctx=new AudioContext();await ctx.resume();
+ const b=ctx.createBuffer(1,voiceTestAudio.length,16000);
+ const ch=b.getChannelData(0);for(let i=0;i<voiceTestAudio.length;i++)ch[i]=voiceTestAudio[i]/32768;
+ const src=ctx.createBufferSource();src.buffer=b;src.connect(ctx.destination);src.start();
+ src.onended=()=>ctx.close().catch(()=>{});
 }
 async function stopMicrophone(reason='Disconnected'){
  const previous=socket;socket=null;voiceModelReady=false;
@@ -162,22 +233,26 @@ async function stopMicrophone(reason='Disconnected'){
  $('mic').textContent='Start microphone';$('voice-status').textContent=reason;
  voiceStage('check-capture','Stopped');voiceStage('check-websocket','Disconnected');
  voiceStage('check-gemini','Not connected');
- voiceStage('voice-meter-fill','');
+ 
  if($('voice-meter-fill'))$('voice-meter-fill').style.width='0%';
- if($('finish-voice'))$('finish-voice').disabled=true;
+ if($('finish-voice')){$('finish-voice').disabled=true;$('finish-voice').textContent='Finish report';}
+ clearInterval(voiceSignalWatch);voiceSignalWatch=null;voicePaused=false;
 }
 async function toggleMicrophone(){
  if(socket){await stopMicrophone('Stopped by operator');return;}
- voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;
+ voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;voiceTransmitted=0;voiceNonSilent=0;voiceLastSpeechAt=0;voiceStartedAt=Date.now();voicePaused=false;voiceNoInputReported=false;voiceLastResponseAt=0;
  if(!info?.voice_enabled){voiceFailure('Gemini credentials are not configured on this staging service. Check its Render environment settings.');return;}
  if(!window.isSecureContext&&!['localhost','127.0.0.1'].includes(location.hostname)){voiceFailure('HTTPS is required for microphone capture.');return;}
  try{
   voiceStage('voice-status','Requesting microphone permission…');
-  micStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  micStream=await navigator.mediaDevices.getUserMedia(micConstraints());
+  await listMicrophoneDevices();micCaptureDetails(micStream);
+  const micTrack=micStream.getAudioTracks()[0];
+  if(micTrack){micTrack.onmute=()=>voiceFailure('Selected microphone became muted. Check your device and OS settings.');micTrack.onended=()=>{if(socket)voiceFailure('Microphone input ended. Reconnect and restart the voice session.');};}
   voiceStage('check-mic','Permission granted');
   micCtx=new AudioContext();await micCtx.resume();
   playCtx=new AudioContext();await playCtx.resume();
-  await micCtx.audioWorklet.addModule('/static/pcm-worklet.js');
+  await micCtx.audioWorklet.addModule('/static/pcm-worklet.js?v=voice-check-2');
   worklet=new AudioWorkletNode(micCtx,'lifesync-microphone');
   silentSink=micCtx.createGain();silentSink.gain.value=0;
   micCtx.createMediaStreamSource(micStream).connect(worklet);worklet.connect(silentSink);silentSink.connect(micCtx.destination);
@@ -186,14 +261,37 @@ async function toggleMicrophone(){
   const ws=new WebSocket(`${proto}://${location.host}/ws/live`);socket=ws;ws.binaryType='arraybuffer';
   worklet.port.onmessage=e=>{
    if(e.data instanceof ArrayBuffer){
-    voicePacketCount++;voiceStage('voice-chunks',`${voicePacketCount} audio packets`);
-    if(ws.readyState===WebSocket.OPEN && voiceModelReady && ws.bufferedAmount<320_000)ws.send(e.data);
+    voicePacketCount++;
+    // Only transmit speech and short trailing silence; never stream dead-input silence indefinitely.
+    const recentlyActive=voiceLastSpeechAt && Date.now()-voiceLastSpeechAt<2000;
+    if(!voicePaused && (recentlyActive||lastVoiceLevel>1) && ws.readyState===WebSocket.OPEN && voiceModelReady && ws.bufferedAmount<120_000){
+      ws.send(e.data);voiceTransmitted++;
+    }
+    if(voicePacketCount%12===0)voiceStage('voice-chunks',voicePacketCount+' captured · '+voiceTransmitted+' transmitted · '+voiceNonSilent+' with signal');
    }else if(e.data?.type==='level'){
-    const level=Math.min(100,Math.round((e.data.rms||0)*250));lastVoiceLevel=level;
-    if($('voice-meter-fill'))$('voice-meter-fill').style.width=level+'%';
-    if(level>3)voiceTalkStarted=true;
+    const rms=e.data.rms||0;const level=signalPercent(rms);lastVoiceLevel=level;
+    $('voice-meter-fill').style.width=level+'%';
+    if(rms>=0.0018){voiceNonSilent++;voiceLastSpeechAt=Date.now();voiceTalkStarted=true;voiceNoInputReported=false;}
+   }else if(e.data?.type==='input_missing'){
+    voiceStage('check-capture','No microphone samples reaching audio processor');
    }
   };
+  clearInterval(voiceSignalWatch);
+  voiceSignalWatch=setInterval(()=>{
+   if(!socket)return;
+   const duration=Date.now()-voiceStartedAt;
+   if(duration>7000&&!voiceTalkStarted&&!voiceNoInputReported){
+     voiceNoInputReported=true;voiceStage('check-capture','Silent audio — no usable speech');
+     voiceStage('voice-guidance','Gemini is connected but receives no spoken signal. Stop voice, select the microphone source and use the four-second local test.');
+   }
+   if(duration>28000&&!voiceTalkStarted){
+     const message='Stopped after 28 seconds of silent microphone input. Choose an input device and verify it with Check microphone.';
+     stopMicrophone(message).then(()=>voiceFailure(message));
+   }
+   if(voiceTalkStarted&&Date.now()-voiceLastSpeechAt>11000&&!voiceLastResponseAt&&!voicePaused){
+     voiceStage('voice-guidance','Captured speech but Gemini has not replied. Click Finish report; if it remains silent, try a different Live model.');
+   }
+  },1000);
   ws.onopen=()=>{voiceStage('check-websocket','Connected');voiceStage('voice-status','Server connected; waiting for Gemini handshake…');$('mic').textContent='Stop microphone';};
   ws.onmessage=async e=>{
    let d;try{d=JSON.parse(e.data);}catch{return;}
@@ -202,13 +300,14 @@ async function toggleMicrophone(){
     voiceStage('voice-guidance','Speak clearly, then pause. If speech is not detected, check the input meter. Click Finish report to flush the current utterance.');
     if($('finish-voice'))$('finish-voice').disabled=false;
     say('LifeSync','Listening for your operational report.');
-   }else if(d.type==='audio')playback(d.data);
+   }else if(d.type==='audio'){voiceLastResponseAt=Date.now();playback(d.data);}
    else if(d.type==='interrupted')stopPlayback();
-   else if(d.type==='transcript'){say(d.speaker,d.text);voiceTalkStarted=true;}
+   else if(d.type==='transcript'){say(d.speaker,d.text);voiceTalkStarted=true;voiceLastResponseAt=Date.now();}
+   else if(d.type==='transport'){voiceStage('voice-transport','Server received '+d.received_packets+' PCM frames · '+d.signal_packets+' with signal · peak '+d.peak_pct+'%');}
    else if(d.type==='applied'){
     await refresh();notice('Report recorded. Safe internal actions have been applied; external actions still require approval.');
     if(d.run_id)startUndo(d.run_id);
-    voiceStage('voice-status','Report recorded · Listening');
+    voiceLastResponseAt=Date.now();voiceStage('voice-status','Report recorded · '+(voicePaused?'paused':'listening'));
    }else if(d.type==='draft')say('LifeSync','Structured draft available.');
    else if(d.type==='error')voiceFailure('Gemini Live returned an error: '+d.message);
   };
@@ -226,9 +325,13 @@ async function toggleMicrophone(){
 }
 function finishVoiceReport(){
  if(!socket||socket.readyState!==WebSocket.OPEN||!voiceModelReady){voiceFailure('Start and connect a Gemini Live session first.');return;}
- socket.send(JSON.stringify({type:'audio_end'}));
- voiceStage('voice-status','Speech submitted · Waiting for agent intake…');
- voiceStage('voice-guidance',voiceTalkStarted?'The current utterance was flushed. Wait for the model transcript or a structured event.':'No speech detected from the microphone. Check your selected input device and the live level meter.');
+ if(voicePaused){voicePaused=false;$('finish-voice').textContent='Finish report';voiceLastResponseAt=0;
+  voiceStage('voice-status','Listening again');voiceStage('voice-guidance','Speak your next report.');return;}
+ if(!voiceTalkStarted){voiceFailure('No audio signal detected. Verify microphone input using Check microphone before sending to Gemini.');return;}
+ voicePaused=true;socket.send(JSON.stringify({type:'audio_end'}));
+ $('finish-voice').textContent='Resume listening';
+ voiceStage('voice-status','Audio turn submitted · Awaiting Gemini');
+ voiceStage('voice-guidance','Gemini is processing your speech. If no reply arrives, the problem is upstream rather than browser capture; an alternative Live model may help.');
 }
 const VIEW_NAMES={overview:'SITUATION OVERVIEW',report:'REPORT DISRUPTION',agents:'AGENT ACTIVITY',decisions:'DECISION QUEUE',evidence:'STORE EVIDENCE',handover:'SHIFT HANDOVER'};
 function routeView(){
@@ -291,6 +394,8 @@ function bind(){
  document.querySelectorAll('.nav-link').forEach(link=>link.addEventListener('click',()=>setTimeout(routeView,0)));
  window.addEventListener('hashchange',routeView);
  $('voice-check').addEventListener('click',checkVoiceReadiness);
+ $('voice-play-test').addEventListener('click',playTestAudio);
+ $('voice-device').addEventListener('change',()=>voiceStage('voice-test-result','Device changed. Click Check microphone to test the selected input before starting Gemini voice.'));
  $('finish-voice').addEventListener('click',finishVoiceReport);
  $('token-status').textContent=sessionStorage.getItem('lifesync_supervisor')?'Saved for session':'Not saved';
 }

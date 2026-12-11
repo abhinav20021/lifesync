@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import logging
+import struct
 from fastapi import WebSocket
 from .config import Config
 from .engine import EventInput
@@ -62,20 +63,37 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
             await ws.send_json({'type':'ready','model':cfg.live_model})
             audio_allowed=asyncio.Event()
             audio_allowed.set()
+            # Only audio levels and frame counts; never store raw speech.
+            received_packets=0
+            signal_packets=0
+            highest_peak=0
             async def client_to_gemini():
+                nonlocal received_packets, signal_packets, highest_peak
                 while True:
                     incoming=await ws.receive()
                     if incoming['type']=='websocket.disconnect':return
                     if incoming.get('bytes') is not None:
                         # During Gemini function/tool execution, pause incoming audio to avoid
                         # Live API 1008 session disconnects caused by concurrent writes.
-                        if audio_allowed.is_set() and 0 < len(incoming['bytes']) <= 8192:
+                        raw=incoming['bytes']
+                        if audio_allowed.is_set() and 0 < len(raw) <= 8192 and len(raw)%2==0:
+                            received_packets+=1
+                            stride=max(2, (len(raw)//80//2)*2)
+                            peak=max((abs(struct.unpack_from('<h',raw,i)[0])
+                                      for i in range(0,len(raw)-1,stride)),default=0)
+                            highest_peak=max(peak,highest_peak)
+                            if peak>=60:signal_packets+=1
+                            if received_packets%25==0:
+                                await ws.send_json({'type':'transport',
+                                    'received_packets':received_packets,
+                                    'signal_packets':signal_packets,
+                                    'peak_pct':round(100*highest_peak/32768,1)})
                             await session.send_realtime_input(audio=types.Blob(
-                                data=incoming['bytes'],mime_type='audio/pcm;rate=16000'))
+                                data=raw,mime_type='audio/pcm;rate=16000'))
                     elif incoming.get('text'):
                         import json
                         message=json.loads(incoming['text'])
-                        if message.get('type')=='audio_end':
+                        if message.get('type')=='audio_end' and audio_allowed.is_set():
                             await session.send_realtime_input(audio_stream_end=True)
             async def gemini_to_client():
                 while True:
