@@ -41,7 +41,7 @@ class Critique(BaseModel):
 class TraceEvent(BaseModel):
     run_id: str
     agent: str
-    phase: Literal['started', 'tool_call', 'finding', 'finished', 'fallback', 'plan', 'action', 'error']
+    phase: Literal['started', 'tool_call', 'finding', 'finished', 'fallback', 'plan', 'action', 'error', 'overview', 'queued', 'approval_required', 'human_only', 'executing', 'applied', 'review_required', 'failed']
     payload: dict = Field(default_factory=dict)
     at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
