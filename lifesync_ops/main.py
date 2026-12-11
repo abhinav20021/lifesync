@@ -289,7 +289,10 @@ def make_app(cfg:Config|None=None):
                     'supplier DAIRY-07; products MILK-1L, CURD-500, BREAD-400, EGGS-6, RICE-5KG; '
                     'route ROUTE-02; zones AISLE-03, LOADING-BAY. '
                     'Staff role: cashier, picker, stock_associate. Return explicit numerical delay, '
-                    'temperature, demand volume only if stated. For receiving_shortage require supplier_id, sku, expected_quantity and received_quantity; extract only stated quantities, e.g. 100 expected and 70 counted. If a required field is unknown, use null '
+                    'temperature, demand volume only if stated. For receiving_shortage require supplier_id, sku, expected_quantity and received_quantity; extract only stated quantities, e.g. 100 expected and 70 counted. '
+                    'For pick_face_empty require SKU. For near_expiry_batch require batch_id BATCH-MILK-DEC or BATCH-CURD-DEC, matching SKU and days_until_expiry. '
+                    'For rider_handoff_delay require packed order ORD-0029/0030 and wait_minutes. For peak_staff_gap require role picker and affected_orders (additional reported orders). '
+                    'If a required field is unknown, use null '
                     'and explain uncertainty in note; event validation will ask for clarification. '
                     'Do not include personal health details. Return JSON matching typed schema. Report: '+inp.text)
             r=client.models.generate_content(model=cfg.text_model,contents=prompt,
