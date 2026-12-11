@@ -1,0 +1,407 @@
+[
+  {
+    "id": "en-0-0",
+    "language_mix": "en",
+    "text": "CHILL-01 cooling stopped, display reads 12 degrees.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "en-0-1",
+    "language_mix": "en",
+    "text": "One picker has not come for this shift.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "en-0-2",
+    "language_mix": "en",
+    "text": "Dairy supplier DAIRY-07 will be three hours late.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "en-0-3",
+    "language_mix": "en",
+    "text": "Our ROUTE-02 rider is delayed 45 minutes.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "en-0-4",
+    "language_mix": "en",
+    "text": "Milk stock MILK-1L is missing from the shelf.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "en-1-0",
+    "language_mix": "en",
+    "text": "CHILL-01 cooling stopped, display reads 12 degrees.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "en-1-1",
+    "language_mix": "en",
+    "text": "One picker has not come for this shift.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "en-1-2",
+    "language_mix": "en",
+    "text": "Dairy supplier DAIRY-07 will be three hours late.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "en-1-3",
+    "language_mix": "en",
+    "text": "Our ROUTE-02 rider is delayed 45 minutes.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "en-1-4",
+    "language_mix": "en",
+    "text": "Milk stock MILK-1L is missing from the shelf.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "en-2-0",
+    "language_mix": "en",
+    "text": "CHILL-01 cooling stopped, display reads 12 degrees.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "en-2-1",
+    "language_mix": "en",
+    "text": "One picker has not come for this shift.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "en-2-2",
+    "language_mix": "en",
+    "text": "Dairy supplier DAIRY-07 will be three hours late.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "en-2-3",
+    "language_mix": "en",
+    "text": "Our ROUTE-02 rider is delayed 45 minutes.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "en-2-4",
+    "language_mix": "en",
+    "text": "Milk stock MILK-1L is missing from the shelf.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "te-en-0-0",
+    "language_mix": "te-en",
+    "text": "Anna CHILL-01 lo cooling ledu, 12 degrees chupistundi.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "te-en-0-1",
+    "language_mix": "te-en",
+    "text": "Picker ivala raaledu, shift cover cheyyali.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "te-en-0-2",
+    "language_mix": "te-en",
+    "text": "DAIRY-07 supplier moodu gantalu late anta.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "te-en-0-3",
+    "language_mix": "te-en",
+    "text": "ROUTE-02 rider traffic lo unnadu, 45 minutes late.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "te-en-0-4",
+    "language_mix": "te-en",
+    "text": "MILK-1L shelf lo count mismatch undi.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "te-en-1-0",
+    "language_mix": "te-en",
+    "text": "Anna CHILL-01 lo cooling ledu, 12 degrees chupistundi.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "te-en-1-1",
+    "language_mix": "te-en",
+    "text": "Picker ivala raaledu, shift cover cheyyali.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "te-en-1-2",
+    "language_mix": "te-en",
+    "text": "DAIRY-07 supplier moodu gantalu late anta.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "te-en-1-3",
+    "language_mix": "te-en",
+    "text": "ROUTE-02 rider traffic lo unnadu, 45 minutes late.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "te-en-1-4",
+    "language_mix": "te-en",
+    "text": "MILK-1L shelf lo count mismatch undi.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "te-en-2-0",
+    "language_mix": "te-en",
+    "text": "Anna CHILL-01 lo cooling ledu, 12 degrees chupistundi.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "te-en-2-1",
+    "language_mix": "te-en",
+    "text": "Picker ivala raaledu, shift cover cheyyali.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "te-en-2-2",
+    "language_mix": "te-en",
+    "text": "DAIRY-07 supplier moodu gantalu late anta.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "te-en-2-3",
+    "language_mix": "te-en",
+    "text": "ROUTE-02 rider traffic lo unnadu, 45 minutes late.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "te-en-2-4",
+    "language_mix": "te-en",
+    "text": "MILK-1L shelf lo count mismatch undi.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "hi-en-0-0",
+    "language_mix": "hi-en",
+    "text": "Bhai CHILL-01 cooling nahi kar raha, 12 degrees dikh raha.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "hi-en-0-1",
+    "language_mix": "hi-en",
+    "text": "Aaj ek picker shift par nahi aaya.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "hi-en-0-2",
+    "language_mix": "hi-en",
+    "text": "DAIRY-07 ki gaadi teen ghante late hai.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "hi-en-0-3",
+    "language_mix": "hi-en",
+    "text": "ROUTE-02 rider 45 minute late hai.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "hi-en-0-4",
+    "language_mix": "hi-en",
+    "text": "MILK-1L shelf pe stock match nahi ho raha.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 0
+  },
+  {
+    "id": "hi-en-1-0",
+    "language_mix": "hi-en",
+    "text": "Bhai CHILL-01 cooling nahi kar raha, 12 degrees dikh raha.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "hi-en-1-1",
+    "language_mix": "hi-en",
+    "text": "Aaj ek picker shift par nahi aaya.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "hi-en-1-2",
+    "language_mix": "hi-en",
+    "text": "DAIRY-07 ki gaadi teen ghante late hai.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "hi-en-1-3",
+    "language_mix": "hi-en",
+    "text": "ROUTE-02 rider 45 minute late hai.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "hi-en-1-4",
+    "language_mix": "hi-en",
+    "text": "MILK-1L shelf pe stock match nahi ho raha.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 1
+  },
+  {
+    "id": "hi-en-2-0",
+    "language_mix": "hi-en",
+    "text": "Bhai CHILL-01 cooling nahi kar raha, 12 degrees dikh raha.",
+    "expected_type": "cold_chain",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "hi-en-2-1",
+    "language_mix": "hi-en",
+    "text": "Aaj ek picker shift par nahi aaya.",
+    "expected_type": "staff_absence",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "hi-en-2-2",
+    "language_mix": "hi-en",
+    "text": "DAIRY-07 ki gaadi teen ghante late hai.",
+    "expected_type": "supplier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "hi-en-2-3",
+    "language_mix": "hi-en",
+    "text": "ROUTE-02 rider 45 minute late hai.",
+    "expected_type": "courier_delay",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  },
+  {
+    "id": "hi-en-2-4",
+    "language_mix": "hi-en",
+    "text": "MILK-1L shelf pe stock match nahi ho raha.",
+    "expected_type": "stock_mismatch",
+    "recorded_audio": false,
+    "noise_tested": false,
+    "variant": 2
+  }
+]

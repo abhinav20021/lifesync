@@ -41,7 +41,7 @@ class EventInput(BaseModel):
     route_id:str|None=None
     zone:str|None=None
     note:str=Field(default='',max_length=900)
-    source:Literal['demo','voice','text','api']='api'
+    source:Literal['demo','voice','text','api','vision','telemetry']='api'
 
     @model_validator(mode='after')
     def check(self):

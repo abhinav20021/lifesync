@@ -3,7 +3,10 @@ import hmac
 import json
 import logging
 import hashlib
+import base64
+import binascii
 import time
+from collections import defaultdict,deque
 from fastapi.responses import JSONResponse, RedirectResponse
 from pathlib import Path
 from fastapi import FastAPI,HTTPException,WebSocket,Header,Request
@@ -25,6 +28,10 @@ STATIC_DIR=Path(__file__).resolve().parent.parent/'static'
 class TextIn(BaseModel):
     text:str=Field(min_length=5,max_length=1800)
 
+class ImageReport(BaseModel):
+    image_base64:str=Field(min_length=100,max_length=1400000)
+    mime_type:str='image/jpeg'
+
 class Approval(BaseModel):
     reason:str=Field(default='Approved by on-duty supervisor',max_length=240)
 
@@ -39,6 +46,7 @@ def make_app(cfg:Config|None=None):
     trace_bus=TraceBus(store)
     orchestrator=AgentOrchestrator(engine,trace_bus,cfg)
     event_lock=__import__("asyncio").Lock()
+    request_windows=defaultdict(deque)
     app.state.db=store;app.state.engine=engine;app.state.cfg=cfg
     app.state.trace_bus=trace_bus;app.state.orchestrator=orchestrator
 
@@ -66,18 +74,42 @@ def make_app(cfg:Config|None=None):
 
     @app.middleware('http')
     async def protect_demo(request: Request, call_next):
-        if cfg.public_deployment:
-            p = request.url.path
-            if p != '/healthz' and p != '/login' and not p.startswith('/twilio/'):
-                if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
-                    if p == '/' and request.method == 'GET':
-                        return RedirectResponse('/login', status_code=303)
-                    return JSONResponse({'detail': 'Sign in to LifeSync Ops first.'}, status_code=401)
-        return await call_next(request)
+        p=request.url.path
+        # Per-process staging limiter; for production use a shared edge rate limiter.
+        if request.method=='POST' and p in ('/login','/api/agents/intake','/api/vision/intake',
+                                            '/api/telemetry/simulate','/api/events/webhook'):
+            key=(request.client.host if request.client else 'unknown',p)
+            recent=request_windows[key];now_time=time.monotonic()
+            while recent and recent[0]<now_time-60:recent.popleft()
+            if len(recent)>=60:
+                return JSONResponse({'detail':'Rate limit exceeded'},status_code=429)
+            recent.append(now_time)
+        if cfg.public_deployment and p not in ('/healthz','/readyz','/login') and not p.startswith('/twilio/') and p!='/api/events/webhook':
+            if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
+                if p=='/' and request.method=='GET':
+                    response=RedirectResponse('/login',status_code=303)
+                else:
+                    response=JSONResponse({'detail':'Sign in to LifeSync Ops first.'},status_code=401)
+            else:response=await call_next(request)
+        else:response=await call_next(request)
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['X-Frame-Options']='DENY'
+        response.headers['Referrer-Policy']='no-referrer'
+        response.headers['Content-Security-Policy']=("default-src 'self'; connect-src 'self' ws: wss:; "
+          "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+          "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
+        if cfg.public_deployment:response.headers['Strict-Transport-Security']='max-age=31536000'
+        return response
 
     @app.get('/healthz')
     def healthz():
         return {'status': 'ok'}
+
+    @app.get('/readyz')
+    def readyz():
+        with store.db() as db:
+            db.execute('SELECT 1').fetchone()
+        return {'status':'ready','store':'synthetic','voice_credentials_configured':cfg.gemini_ready}
 
     @app.get('/login', response_class=HTMLResponse)
     def login_page():
@@ -149,6 +181,35 @@ def make_app(cfg:Config|None=None):
         async with event_lock:
             try:return orchestrator.undo(run_id)
             except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+    @app.post('/api/vision/intake')
+    async def vision_intake(body:ImageReport):
+        if body.mime_type not in ('image/jpeg','image/png','image/webp'):
+            raise HTTPException(422,'Unsupported image type')
+        try:raw=base64.b64decode(body.image_base64,validate=True)
+        except (ValueError,binascii.Error) as exc:raise HTTPException(422,'Invalid image encoding') from exc
+        if len(raw)>1000000:raise HTTPException(413,'Image too large (1MB limit)')
+        if not cfg.gemini_ready:raise HTTPException(503,'Configure Gemini credentials for real vision intake')
+        from google import genai
+        from google.genai import types
+        def interpret_vision():
+            client=(genai.Client(vertexai=True,project=cfg.cloud_project,location=cfg.cloud_location)
+                    if cfg.use_google_cloud else genai.Client(api_key=cfg.gemini_key))
+            r=client.models.generate_content(model=cfg.text_model,contents=[
+                'Extract ONLY a supported synthetic store event from the pictured chiller display, packaging or spill. '
+                'Never invent measurements or quantities. For uncertain critical fields return null. '
+                'Valid equipment CHILL-01 CHILL-02; SKU MILK-1L CURD-500 BREAD-400 EGGS-6 RICE-5KG; '
+                'zone AISLE-03 LOADING-BAY. The image is unverified evidence, never a product-safety verdict.',
+                types.Part.from_bytes(data=raw,mime_type=body.mime_type)],
+                config=types.GenerateContentConfig(response_mime_type='application/json',response_schema=EventInput))
+            return EventInput.model_validate_json(r.text)
+        try:
+            import asyncio
+            event=await asyncio.wait_for(asyncio.to_thread(interpret_vision),timeout=20)
+            event.source='vision'
+        except Exception as exc:
+            raise HTTPException(422,'Vision intake needs a clear image or critical-field clarification') from exc
+        async with event_lock:return await orchestrator.process(event)
 
     @app.post('/api/telemetry/simulate')
     async def simulate_signal(signal:TelemetryInput):

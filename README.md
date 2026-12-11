@@ -4,6 +4,28 @@
 
 This is not a chatbot that blindly opens tickets. Workers report refrigeration faults, staffing gaps, supplier delays, peak demand, stock discrepancies, route delays, power outages, quality complaints, or safety hazards through voice (Gemini Live) or typed input. The backend checks known store context, recomputes shared dependencies, and proposes actions. Supervisor approval is mandatory for each side effect. All results are marked as simulation or verified external API results.
 
+## Agentic upgrade: actual current behavior
+
+The primary `/api/agents/intake` route accepts one validated report, starts six concurrent specialist analyses (rules by default; Gemini structured outputs optionally), records a trace, generates a versioned plan and automatically commits **reversible internal synthetic actions**. The UI now calls this route. Only external or consequential Tier-2 proposals require supervisor approval; Tier-3 actions never execute. `/api/events` remains available for backwards-compatible manual approvals.
+
+Features currently implemented and locally tested: durable trace history + SSE, timeout/rules fallback, tiered guardian, short undo of the newest internal actions, context diff and agent visualization, predictive synthetic monitoring alert, HMAC webhook, shift briefing, auditable synthetic incident PDF and inter-store/customer-message proposals (not real transfers or customer contacts).
+
+### Reality check
+
+| Implemented and tested | Integrated, not validated live | Not yet built |
+| --- | --- | --- |
+| Six parallel read-only specialist agents, deterministic commander and policy checks | Gemini Live regional-language noisy speech | Enterprise Postgres + Alembic and identity-aware RBAC |
+| Pydantic intake and action validation, timeouts, fallbacks, SSE trace | Optional Gemini specialist/critic analysis | Distributed event bus and production SLA scheduler |
+| Tier-0 local auto actions; Tier-2 supervisor approvals; Tier-3 denial | Gemini vision extraction (requires model credentials) | Actual POS, rider, supplier and multi-store provider integrations |
+| Synthetic store changes, reversible short undo, plan diff and safety tests | ServiceNow/Google Chat/Twilio adapters, OFF by default | Food-safety certification or automated stock release |
+| Report PDF, synthetic telemetry, HMAC webhook, shift summary | Real code-switching field accuracy/noise results | Measured financial ROI or validated manual baseline |
+
+### Quick demo
+
+Speak "Anna, CHILL-01 lo cooling ledu, temperature 12 degrees" with Gemini configured or select the cooling-fault example and press **Report and coordinate automatically**. Internal reversible holds/reviews run immediately and the trace shows six specialist analyses. The technician call remains pending authorization. Then report a picker absence and the supplier's three-hour delay to watch the shared plan re-evaluate. See `docs/DEMO.md` and `docs/ARCHITECTURE.md`.
+
+**Safety note:** Predicted monitoring-alert time is **not** time-to-food-unsafety. No external calls or customer messages are made in default staging mode. This is a synthetic training store, not a production system.
+
 ## Run locally
 
 Install `uv` (https://docs.astral.sh/uv/getting-started/installation/). Then:
@@ -17,13 +39,13 @@ uv sync --group dev
 uv run uvicorn lifesync_ops.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000**. Choose from nine sample event types, review the dependent action plan, and approve actions using the supervisor token in `.env`. When external integrations are disabled, no calls/messages are made. External actions are explicitly labeled `SIMULATION` or `WORKFLOW_ONLY`, while approved actions also commit verifiable changes to the **synthetic store database** (inspection holds, order flags, tasks, internal inbox, ETA reports and work orders). This is not a real POS or third-party integration.
+Open **http://127.0.0.1:8000**. Choose from nine sample event types and report them to run safe internal actions. External and consequential actions still require the supervisor token. When external integrations are disabled, no calls/messages are made. External actions are explicitly labeled `SIMULATION` or `WORKFLOW_ONLY`, while approved actions also commit verifiable changes to the **synthetic store database** (inspection holds, order flags, tasks, internal inbox, ETA reports and work orders). This is not a real POS or third-party integration.
 
 For a real Gemini voice test, use `localhost` or HTTPS to allow the microphone. Set `GEMINI_API_KEY` (or use Google Cloud credentials as below), click **Start live voice**, and describe, for example:
 
 > CHILL-01 lo cooling ledu. Temperature 12 degrees undi.
 
-Confirm the draft on-screen; the voice model **cannot execute any external action**. Gemini Live model defaults to `gemini-3.8-live`, text model to `gemini-3.8-flash`; adjust model IDs if your account requires a different available version. The Live SDK requires a network connection and API access, neither of which is tested by local unit tests.
+The voice model submits structured intake; only the deterministic guardian can run safe internal synthetic actions. It **cannot execute an external action**. No real regional/noisy-speech test has been completed. Gemini Live model defaults to `gemini-3.8-live`, text model to `gemini-3.8-flash`; adjust model IDs if your account requires a different available version. The Live SDK requires a network connection and API access, neither of which is tested by local unit tests.
 
 **Google Cloud credit path:** Run `gcloud auth application-default login`, and set `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT=<your project>`, and `GOOGLE_CLOUD_LOCATION=us-central1` in `.env`. Enable the Gemini model API in the billed Cloud project. Use **either** the key path or Cloud authentication path; platform model availability may vary by region. The SDK supports Live API through `genai.Client(vertexai=True, project=..., location=...)`.
 
