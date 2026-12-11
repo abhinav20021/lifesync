@@ -22,12 +22,13 @@ EVENT_LABELS={
  'cold_chain':'Refrigeration fault','staff_absence':'Shift coverage gap','supplier_delay':'Supplier late',
  'demand_spike':'Peak demand surge','stock_mismatch':'Pick / stock mismatch',
  'courier_delay':'Last-mile disruption','power_outage':'Power disruption',
- 'customer_complaint':'Quality complaint','safety_hazard':'Store safety hazard'
+ 'customer_complaint':'Quality complaint','safety_hazard':'Store safety hazard',
+ 'receiving_shortage':'Inbound shipment shortage'
 }
 VALID_SKUS={'MILK-1L','CURD-500','BREAD-400','EGGS-6','RICE-5KG'}
 
 class EventInput(BaseModel):
-    kind:Literal['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard']
+    kind:Literal['cold_chain','staff_absence','supplier_delay','demand_spike','stock_mismatch','courier_delay','power_outage','customer_complaint','safety_hazard','receiving_shortage']
     store_id:str=STORE_ID
     equipment_id:str|None=None
     temperature_c:float|None=Field(default=None,ge=-40,le=80)
@@ -38,6 +39,8 @@ class EventInput(BaseModel):
     sku:str|None=None
     order_id:str|None=None
     affected_orders:int|None=Field(default=None,ge=0,le=2500)
+    expected_quantity:int|None=Field(default=None,ge=1,le=5000)
+    received_quantity:int|None=Field(default=None,ge=0,le=5000)
     route_id:str|None=None
     zone:str|None=None
     note:str=Field(default='',max_length=900)
@@ -58,6 +61,13 @@ class EventInput(BaseModel):
             raise ValueError('Confirm route ROUTE-02 and delay in minutes')
         if self.kind=='customer_complaint' and self.sku not in VALID_SKUS:
             raise ValueError('Confirm affected product SKU before creating quality review')
+        if self.kind=='receiving_shortage':
+            if self.supplier_id!='DAIRY-07' or self.sku not in VALID_SKUS:
+                raise ValueError('Confirm supplier DAIRY-07 and received product SKU')
+            if self.expected_quantity is None or self.received_quantity is None:
+                raise ValueError('Confirm expected and counted received quantities')
+            if self.received_quantity>=self.expected_quantity:
+                raise ValueError('Reported shortage requires received quantity below expected')
         if self.kind=='safety_hazard' and self.zone not in ('AISLE-03','LOADING-BAY'):
             raise ValueError('Confirm affected zone AISLE-03 or LOADING-BAY')
         if self.kind=='demand_spike' and self.affected_orders is None:
@@ -94,6 +104,25 @@ def generate(events):
                 proposal(f'{eid}:workload','workload_review',f'Review picking capacity for +{volume} orders','Validate workload against available staff before recommending overtime or redeployment.','medium',source_event=eid),
                 proposal(f'{eid}:lead','chat','Escalate peak-demand service risk','Make potential queue increase visible to the shift lead.','medium',text=f'Peak-demand report at {STORE_ID}: +{volume} orders. Confirm capacity response.'),
                 proposal(f'{eid}:priority','picking_priority_override','Approve limited picking-queue prioritisation','Shift lead to confirm capacity and authorise reprioritising up to five queued sample-store orders by their due times. No staff changes, customer messages, or promise changes.','medium',max_orders=5,source_event=eid)]
+        elif k=='receiving_shortage':
+            sku=d['sku'];supplier=d['supplier_id'];expected=d['expected_quantity'];received=d['received_quantity']
+            shortfall=expected-received
+            out += [
+                proposal(f'{eid}:receipt','receipt_variance',f'Record receiving variance: {shortfall} {sku} units',
+                         'Create a traceable receipt discrepancy. No automatic change to accepted stock.','low',
+                         source_event=eid,supplier_id=supplier,sku=sku,expected_quantity=expected,received_quantity=received),
+                proposal(f'{eid}:recount','receipt_recount',f'Verify {sku} shipment count',
+                         'Assign a physical recount before inventory acceptance.','medium',
+                         source_event=eid,sku=sku,supplier_id=supplier),
+                proposal(f'{eid}:orders','order_review',f'Check open orders dependent on {sku}',
+                         'Identify potential fulfilment exposure; do not assume existing stock is exhausted.','medium',
+                         source_event=eid,sku=sku),
+                proposal(f'{eid}:supplier','supplier_followup_draft',f'Prepare shortage follow-up for {supplier}',
+                         'Draft internal receiving follow-up; external supplier communication is not sent.','medium',
+                         source_event=eid,supplier_id=supplier,sku=sku,shortfall=shortfall),
+                proposal(f'{eid}:approval','receipt_supervisor_ack',f'Acknowledge {shortfall}-unit discrepancy for {sku}',
+                         'Supervisor acknowledges the discrepancy and assigns physical verification; no quantity adjustment or supplier contact.','high',
+                         source_event=eid,sku=sku,supplier_id=supplier)]
         elif k=='stock_mismatch':
             sku=d['sku'];out += [
                 proposal(f'{eid}:count','cycle_count',f'Start verified cycle count for {sku}','Shelf count does not match system record; create count task, do not blindly alter stock.','medium',sku=sku,source_event=eid),

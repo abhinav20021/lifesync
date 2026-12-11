@@ -158,9 +158,9 @@ class PolicyGuardian:
     INTERNAL={'ticket','inventory_hold','order_review','order_exception','quality_review','staffing_review',
               'coverage_review','stock_review','replenishment_review','cycle_count','dispatch_review',
               'route_review','workload_review','safety_review','power_review','cross_event_review',
-              'continuity_review','chat'}
+              'continuity_review','chat','receipt_variance','receipt_recount','supplier_followup_draft'}
     TIER1={'internal_priority','internal_task_reassignment'}
-    SUPERVISOR={'picking_priority_override'}
+    SUPERVISOR={'picking_priority_override','receipt_supervisor_ack'}
     EXTERNAL={'call','external_chat','supplier_contact','customer_message','substitution','stock_transfer','servicenow_ticket'}
 
     def tier(self,action:dict, external=False)->int:
@@ -182,6 +182,14 @@ class PolicyGuardian:
             raise ValueError('Unknown SKU')
         if action['kind']=='picking_priority_override' and (type(payload.get('max_orders')) is not int or not 1<=payload['max_orders']<=5):
             raise ValueError('Picking priority limit must be between 1 and 5')
+        if action['kind']=='receipt_variance':
+            expected=payload.get('expected_quantity');received=payload.get('received_quantity')
+            if type(expected) is not int or type(received) is not int or not 1<=expected<=5000 or not 0<=received<expected:
+                raise ValueError('Invalid receiving counts')
+            if payload.get('sku') not in context.get('inventory',{}):
+                raise ValueError('Unknown receiving SKU')
+            if payload.get('supplier_id') not in context.get('inbound',{}):
+                raise ValueError('Unknown receiving supplier')
         if 'quantity' in payload and (type(payload['quantity']) is not int or not 0<=payload['quantity']<=500):
             raise ValueError('Quantity outside approved range')
         if 'delay_minutes' in payload and (type(payload['delay_minutes']) is not int or not 0<=payload['delay_minutes']<=1440):

@@ -33,7 +33,7 @@ def initial_state():
              'status':('picking' if i%5==0 else 'queued'),'attention':False,'due_in_minutes':12+(i%5)*6}
             for i in range(1,29)
         ],
-        'work_orders': [],'tasks': [],'notifications': [],'observations': [],'decisions': [],
+        'receiving': [],'work_orders': [],'tasks': [],'notifications': [],'observations': [],'decisions': [],
     }
 
 
@@ -76,6 +76,8 @@ class OperationalWorld:
             'internal_notifications':len(s['notifications']),
             'pickers_available':max(0, staff['pickers_scheduled']-staff['pickers_reported_absent']),
             'orders_total':len(orders),
+            'receiving_short_units':sum(int(r.get('shortfall',0)) for r in s.get('receiving',[]) if r.get('status')!='resolved'),
+            'receiving_open':sum(r.get('status')!='resolved' for r in s.get('receiving',[])),
         }
 
     def observe(self, event_id, kind, details):
@@ -106,7 +108,38 @@ class OperationalWorld:
                     if belongs and not order['attention']:
                         order['attention']=True;n+=1
                 changes.append(f'Flagged {n} order(s) for human fulfilment review; none cancelled')
-            if kind=='ticket':
+            if kind=='receipt_variance':
+                expected=p['expected_quantity'];received=p['received_quantity']
+                sku=p['sku'];supplier=p['supplier_id']
+                if type(expected) is not int or type(received) is not int or not 1<=expected<=5000 or not 0<=received<expected:
+                    raise ValueError('Invalid receiving counts')
+                if sku not in s['inventory'] or supplier not in s['inbound']:
+                    raise ValueError('Unknown receiving entity')
+                ref='RCV-'+uuid4().hex[:7].upper()
+                s.setdefault('receiving',[]).append({'id':ref,'source_event':p['source_event'],
+                    'sku':sku,'supplier_id':supplier,'expected':expected,'counted':received,
+                    'shortfall':expected-received,'status':'reported_pending_recount',
+                    'created_at':t,'source_action':aid})
+                changes.append(f'Recorded receiving variance {ref}: expected {expected}, counted {received}, shortage {expected-received} {sku} units; accepted stock unchanged')
+            elif kind=='receipt_recount':
+                task('Physically recount inbound '+p['sku']+' units before accepting the receipt','receiving',p['sku'])
+                changes.append('Recount requested; reported received quantity remains unverified')
+            elif kind=='supplier_followup_draft':
+                msg={'id':'NOTE-'+uuid4().hex[:7].upper(),'channel':'internal_receiving',
+                     'text':f"Prepare supplier discrepancy follow-up for {p['supplier_id']}: {p['sku']} short by {p['shortfall']} units",
+                     'source_action':aid,'created_at':t,'delivery':'internal_draft_only'}
+                s['notifications'].append(msg)
+                changes.append('Prepared receiving follow-up draft; supplier not contacted')
+                task('Receiving lead to review discrepancy and arrange supplier follow-up','replenishment',p['supplier_id'])
+            elif kind=='receipt_supervisor_ack':
+                receipt=next((r for r in s.get('receiving',[]) if r['source_event']==p.get('source_event')),None)
+                if not receipt:raise ValueError('Receiving discrepancy missing: cannot approve without recorded count')
+                receipt['status']='supervisor_acknowledged_pending_verification'
+                receipt['reviewed_at']=t
+                receipt['review_source_action']=aid
+                changes.append('Supervisor acknowledged receiving discrepancy; no stock adjustment or supplier contact')
+                task('Receiving lead to verify counted quantity and reconcile purchase order','receiving',receipt['sku'])
+            elif kind=='ticket':
                 wid='WO-'+uuid4().hex[:7].upper()
                 s['work_orders'].append({'id':wid,'title':action['title'],'status':'open','asset':p.get('asset'),
                                         'event':p.get('source_event'),'created_at':t,'source_action':aid})
