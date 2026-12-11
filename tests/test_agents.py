@@ -184,3 +184,12 @@ async def test_gemini_failure_reason_is_recorded_in_trace_without_key(tmp_path):
     event=next(x for x in bus.history(run_id='run_safe_failure') if x['phase']=='fallback')
     assert event['payload']['reason']=='quota_or_rate_limit'
     assert 'Sensitive operational content' not in str(event)
+
+
+
+def test_sdk_http_error_text_is_classified_without_exposing_message():
+    from lifesync_ops.agents import classify_gemini_failure
+    exc=RuntimeError('429 RESOURCE_EXHAUSTED: user prompt and credential must be private')
+    assert classify_gemini_failure(exc)=='quota_or_rate_limit'
+    exc=RuntimeError('404 NOT_FOUND: requested model is unavailable')
+    assert classify_gemini_failure(exc)=='model_unavailable'

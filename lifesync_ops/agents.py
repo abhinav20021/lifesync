@@ -112,7 +112,7 @@ def classify_gemini_failure(exc: BaseException) -> str:
     if code is None: code=getattr(exc,'status_code',None)
     if not isinstance(code,int):
         import re
-        match=re.search(r'(?<!\\d)(401|403|404|408|429|500|502|503|504)(?!\\d)',str(exc)[:350])
+        match=re.search(r'(?<!\d)(401|403|404|408|429|500|502|503|504)(?!\d)',str(exc)[:350])
         code=int(match.group(1)) if match else None
     if code==429:return 'quota_or_rate_limit'
     if code in (401,403):return 'authentication_or_access'
