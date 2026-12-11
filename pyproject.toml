@@ -9,7 +9,7 @@ dependencies = [
  "twilio>=9.0,<10", "python-multipart>=0.0.9,<1", "reportlab>=4.0,<5"
 ]
 [dependency-groups]
-dev = ["pytest>=8,<10"]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1.1,<2"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
