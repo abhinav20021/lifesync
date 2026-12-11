@@ -6,6 +6,7 @@ import struct
 from fastapi import WebSocket
 from .config import Config
 from .engine import EventInput
+from .voice_outcome import build_voice_outcome
 
 log=logging.getLogger(__name__)
 
@@ -23,9 +24,13 @@ Cold chain: confirm asset ID, and reported temperature if available.
 Staff absence: confirm worker role; supplier or courier delay: confirm entity and delay minutes.
 Demand spike: confirm additional order count; stock mismatch and complaint: confirm SKU;
 safety hazard: confirm zone. For power outage, capture grounded report, do not infer duration.
-Ask exactly one short clarifying question only if required details are missing. Otherwise report the event immediately.
-The backend safely automates reversible INTERNAL tasks, not external messages. Only after the backend returns report a brief acknowledgement in the worker's language.
-External actions require separate supervisor authorization.
+Use information already supplied in THIS conversation. Do not ask again for a confirmed asset, temperature or role.
+Treat "CHILL zero one", "CHILL 01" and "chiller one" as CHILL-01 when the context makes it clear. Otherwise ask one confirmation rather than guessing.
+For refrigeration faults, equipment ID is required but temperature is optional; don't re-ask a reported temperature.
+Ask exactly ONE brief clarifying question ONLY when required facts are missing. Otherwise CALL report_event immediately.
+When the backend successfully records the report, say ONE concise, factual update in the worker's language: what internal actions were actually completed, what awaits approval and the next practical step.
+Never just say "temperature recorded" if the tool confirms actual work was done. Never claim food is safe, a technician was called or a supplier notified unless confirmed.
+Reversible INTERNAL tasks are handled by policy code; external contacts and consequential actions require separate supervisor approval.
 '''
 
 def tools():
@@ -110,12 +115,18 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                                     if not orchestrator or not event_lock:raise RuntimeError('No intake orchestrator')
                                     async with event_lock:
                                         applied=await orchestrator.process(validated)
-                                    await ws.send_json({'type':'applied','event_id':applied['event_id'],
-                                        'run_id':applied['run_id'],'auto_executed':len(applied['auto_executed'])})
+                                    outcome=build_voice_outcome(validated,applied)
+                                    await ws.send_json({'type':'applied',**outcome})
                                     result={'status':'recorded', 'event_id':applied['event_id'],
                                         'internal_tasks_completed':len(applied['auto_executed']),
                                         'external_contacted':False,
-                                        'acknowledgement_instruction':'Briefly acknowledge in the worker language. Do not claim any external actions were sent.'}
+                                        'what_was_done':outcome['headline'],
+                                        'next_step':outcome['next_step'],
+                                        'waiting_for_supervisor':outcome['pending'],
+                                        'acknowledgement_instruction':(
+                                            'Say a short natural summary of WHAT WAS DONE and the NEXT STEP '
+                                            'in the worker language. Do not just say temperature recorded. '
+                                            'Do not claim external contact or food-safety clearance.')}
                                 except Exception as exc:
                                     result={'status':'clarification_required','error':str(exc)[:250]}
                                 replies.append(types.FunctionResponse(name=fc.name,id=fc.id,response=result))
@@ -126,10 +137,15 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                         sc=r.server_content
                         if sc:
                             if sc.input_transcription and sc.input_transcription.text:
-                                await ws.send_json({'type':'transcript','speaker':'operator','text':sc.input_transcription.text})
+                                await ws.send_json({'type':'transcript','speaker':'operator',
+                                    'text':sc.input_transcription.text,
+                                    'finished':bool(getattr(sc.input_transcription,'finished',False))})
                             if sc.output_transcription and sc.output_transcription.text:
-                                await ws.send_json({'type':'transcript','speaker':'lifesync','text':sc.output_transcription.text})
+                                await ws.send_json({'type':'transcript','speaker':'lifesync',
+                                    'text':sc.output_transcription.text,
+                                    'finished':bool(getattr(sc.output_transcription,'finished',False))})
                             if getattr(sc,'interrupted',False):await ws.send_json({'type':'interrupted'})
+                            if getattr(sc,'turn_complete',False):await ws.send_json({'type':'turn_end'})
                             if sc.model_turn and sc.model_turn.parts:
                                 for part in sc.model_turn.parts:
                                     if part.inline_data and part.inline_data.data:
