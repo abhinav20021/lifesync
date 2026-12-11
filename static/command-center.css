@@ -71,3 +71,25 @@
 #voice-play-test{flex:0 0 auto}
 #voice-test-result,#voice-transport{margin-top:6px}
 #voice-meter-fill{transition:width 70ms linear}
+
+/* Voice-first frontend. Troubleshooting stays collapsed, actual outcomes are prominent. */
+.voice-flow{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0;font-size:11px;font-weight:700}
+.voice-flow span{padding:7px 10px;border:1px solid #dbe5e7;border-radius:7px;background:#edf3f4;color:#53707b}
+.voice-flow span.active{background:#e0f4ec;color:#0d6c5a;border-color:#afdece}
+.voice-flow span.completed{background:#eff8f4;color:#568479;border-color:#d2e7de}
+.voice-empty{font-size:12px;color:#70858f}
+.voice-utterance{padding:11px 13px;margin:9px 0;background:#f4f7f8;border-radius:8px;line-height:1.6;overflow-wrap:anywhere}
+.voice-utterance b{color:#0c6f61}
+.voice-result[hidden]{display:none!important}
+.voice-result{margin-top:16px;padding:20px;border:1px solid #a8d8c9;border-radius:11px;background:#eef9f4;color:#19493d}
+.voice-result h3{font-size:18px;margin:7px 0;color:#205948}
+.voice-result p{margin:8px 0;line-height:1.55}
+#voice-result-done{color:#387967;font-weight:700;font-size:12px}
+.voice-next{padding:12px;margin-top:12px;background:#fff;border-left:3px solid #469c83;border-radius:0 7px 7px 0}
+.voice-result-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:13px}
+.voice-support-toggle{cursor:pointer;font-size:12px;font-weight:700;color:#375b65;list-style:none}
+.voice-support-toggle::-webkit-details-marker{display:none}
+.voice-support-toggle::before{content:'⚙ ';margin-right:4px}
+.voice-support-content{border-top:1px solid #e1e9eb;margin-top:15px;padding-top:13px}
+.voice-health-panel:not([open]){padding:12px 18px}
+.voice-check-grid[hidden]{display:none!important}

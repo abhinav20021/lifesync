@@ -32,6 +32,7 @@ let socket=null,micCtx=null,playCtx=null,micStream=null,worklet=null,players=[],
 let voiceModelReady=false,voicePacketCount=0,voiceError='',silentSink=null,lastVoiceLevel=0,voiceTalkStarted=false;
 let voiceTransmitted=0,voiceNonSilent=0,voiceLastSpeechAt=0,voiceStartedAt=0,voiceLastResponseAt=0;
 let voiceSignalWatch=null,voicePaused=false,voiceTestAudio=null,voiceTestInProgress=false,voiceNoInputReported=false;
+let speechBubble=null,voiceOutcome=null,modelSpoke=false,voiceResultTimer=null;
 
 async function api(url,method='GET',body=null,supervisor=false){
  const headers={};if(method!=='GET')headers['Content-Type']='application/json';
@@ -129,7 +130,43 @@ async function simulateTelemetry(){try{const r=await api('/api/telemetry/simulat
 function showTab(name){document.querySelectorAll('[data-intake]').forEach(el=>{const yes=el.dataset.intake===name;el.classList.toggle('selected',yes);el.setAttribute('aria-selected',String(yes))});document.querySelectorAll('[data-panel]').forEach(el=>el.hidden=el.dataset.panel!==name);}
 function showEvidence(name){selectedEvidence=name;document.querySelectorAll('[data-evidence]').forEach(el=>{const yes=el.dataset.evidence===name;el.classList.toggle('selected',yes);el.setAttribute('aria-selected',String(yes))});if(state)renderEvidence(state);}
 // Gemini Live audio bridge; never inserts provider keys in client-side JavaScript.
-function say(w,text){const p=document.createElement('p');p.innerHTML=`<b>${safe(w)}:</b> ${safe(text)}`;$('transcript').appendChild(p);$('transcript').scrollTop=$('transcript').scrollHeight;}
+// Model transcription is incremental. Merge fragments into one bubble per speaker turn.
+function mergeSpeech(previous,fragment){
+ const a=String(previous||'').trim(),b=String(fragment||'').trim();
+ if(!b)return a;if(!a)return b;
+ if(b===a||a.endsWith(b))return a;if(b.startsWith(a))return b;
+ let overlap=0;for(let n=Math.min(a.length,b.length);n>0;n--){if(a.slice(-n).toLowerCase()===b.slice(0,n).toLowerCase()){overlap=n;break;}}
+ const suffix=b.slice(overlap);
+ const glue=/^[,.:;!?°%)]/.test(suffix)||/\s$/.test(a)?'':' ';
+ return (a+glue+suffix).replace(/\s+([,.:;!?°%])/g,'$1');
+}
+function finishTranscript(){speechBubble=null;}
+function say(w,chunk){
+ const speaker=w==='operator'?'Worker':'LifeSync';
+ if(!speechBubble||speechBubble.speaker!==speaker){
+   finishTranscript();const p=document.createElement('p');p.className='voice-utterance';
+   const b=document.createElement('b');b.textContent=speaker+': ';
+   const span=document.createElement('span');p.append(b,span);$('transcript').appendChild(p);
+   speechBubble={speaker,span,text:''};
+ }
+ speechBubble.text=mergeSpeech(speechBubble.text,chunk);speechBubble.span.textContent=speechBubble.text;
+ $('transcript').scrollTop=$('transcript').scrollHeight;
+}
+function setVoiceFlow(stage){
+ document.querySelectorAll('.voice-flow span').forEach((node,i)=>{node.classList.toggle('active',i===stage);node.classList.toggle('completed',i<stage);});
+}
+function showVoiceOutcome(d){
+ voiceOutcome=d;setVoiceFlow(3);const box=$('voice-result');if(!box)return;box.hidden=false;
+ $('voice-result-title').textContent=d.title||'Report coordinated';
+ $('voice-result-summary').textContent=d.headline||'Report recorded; review the operational changes.';
+ $('voice-result-done').textContent=String(d.auto_executed??0)+' sandbox actions completed · Plan v'+String(d.plan_version??'—');
+ $('voice-result-pending').textContent=d.pending?.length?'Awaiting supervisor: '+d.pending.join('; '):'No external calls or messages were sent.';
+ $('voice-result-next').textContent=d.next_step||'Review pending tasks and approvals.';
+}
+function speakVoiceOutcome(){
+ if(!voiceOutcome||!('speechSynthesis' in window))return;
+ speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(voiceOutcome.headline+' '+voiceOutcome.next_step);u.lang='en-IN';u.rate=.95;speechSynthesis.speak(u);
+}
 function playback(b64){if(!playCtx)return;const raw=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),count=Math.floor(raw.length/2),buffer=playCtx.createBuffer(1,count,24000),view=new DataView(raw.buffer);for(let i=0;i<count;i++)buffer.getChannelData(0)[i]=view.getInt16(i*2,true)/32768;const src=playCtx.createBufferSource();src.buffer=buffer;src.connect(playCtx.destination);playCursor=Math.max(playCtx.currentTime+.03,playCursor);src.start(playCursor);playCursor+=count/24000;players.push(src);src.onended=()=>players=players.filter(x=>x!==src)}
 function stopPlayback(){players.forEach(p=>{try{p.stop()}catch{}});players=[];if(playCtx)playCursor=playCtx.currentTime;}
 function voiceStage(id,text){const node=$(id);if(node)node.textContent=text;}
@@ -240,6 +277,8 @@ async function stopMicrophone(reason='Disconnected'){
 }
 async function toggleMicrophone(){
  if(socket){await stopMicrophone('Stopped by operator');return;}
+ clearTimeout(voiceResultTimer);voiceOutcome=null;modelSpoke=false;
+ $('voice-result').hidden=true;setVoiceFlow(0);speechBubble=null;$('transcript').replaceChildren();
  voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;voiceTransmitted=0;voiceNonSilent=0;voiceLastSpeechAt=0;voiceStartedAt=Date.now();voicePaused=false;voiceNoInputReported=false;voiceLastResponseAt=0;
  if(!info?.voice_enabled){voiceFailure('Gemini credentials are not configured on this staging service. Check its Render environment settings.');return;}
  if(!window.isSecureContext&&!['localhost','127.0.0.1'].includes(location.hostname)){voiceFailure('HTTPS is required for microphone capture.');return;}
@@ -297,18 +336,28 @@ async function toggleMicrophone(){
    let d;try{d=JSON.parse(e.data);}catch{return;}
    if(d.type==='ready'){
     voiceModelReady=true;voiceStage('check-gemini','Session ready');voiceStage('voice-status',`Listening · ${d.model||'Gemini Live'}`);
-    voiceStage('voice-guidance','Speak clearly, then pause. If speech is not detected, check the input meter. Click Finish report to flush the current utterance.');
+    voiceStage('voice-guidance','Describe the issue once; LifeSync asks only for missing required facts.');
     if($('finish-voice'))$('finish-voice').disabled=false;
-    say('LifeSync','Listening for your operational report.');
+    // Connection status is not a chat message.
    }else if(d.type==='audio'){voiceLastResponseAt=Date.now();playback(d.data);}
    else if(d.type==='interrupted')stopPlayback();
-   else if(d.type==='transcript'){say(d.speaker,d.text);voiceTalkStarted=true;voiceLastResponseAt=Date.now();}
+   else if(d.type==='transcript'){
+    say(d.speaker,d.text);voiceTalkStarted=true;voiceLastResponseAt=Date.now();
+    if(d.speaker==='operator'&&!voiceOutcome)setVoiceFlow(1);
+    if(d.speaker==='lifesync'&&voiceOutcome){modelSpoke=true;clearTimeout(voiceResultTimer);}
+   }else if(d.type==='turn_end'){finishTranscript();}
    else if(d.type==='transport'){voiceStage('voice-transport','Server received '+d.received_packets+' PCM frames · '+d.signal_packets+' with signal · peak '+d.peak_pct+'%');}
    else if(d.type==='applied'){
-    await refresh();notice('Report recorded. Safe internal actions have been applied; external actions still require approval.');
+    showVoiceOutcome(d);await refresh();
+    notice('Response coordinated; verified actions and next steps are below.');
     if(d.run_id)startUndo(d.run_id);
-    voiceLastResponseAt=Date.now();voiceStage('voice-status','Report recorded · '+(voicePaused?'paused':'listening'));
-   }else if(d.type==='draft')say('LifeSync','Structured draft available.');
+    voicePaused=true;voiceLastResponseAt=Date.now();modelSpoke=false;
+    voiceStage('voice-status','Report coordinated · next steps ready');
+    $('finish-voice').textContent='Start new report';$('finish-voice').disabled=false;
+    clearTimeout(voiceResultTimer);voiceResultTimer=setTimeout(()=>{
+     if(voiceOutcome&&!modelSpoke)voiceStage('voice-guidance','Use Read next steps aloud if Gemini did not speak the outcome.');
+    },5000);
+   }else if(d.type==='draft')say('LifeSync','Draft ready.');
    else if(d.type==='error')voiceFailure('Gemini Live returned an error: '+d.message);
   };
   ws.onerror=()=>{voiceStage('check-websocket','Connection error');voiceFailure('Voice connection failed. Check browser network access and Render service logs.');};
@@ -325,10 +374,11 @@ async function toggleMicrophone(){
 }
 function finishVoiceReport(){
  if(!socket||socket.readyState!==WebSocket.OPEN||!voiceModelReady){voiceFailure('Start and connect a Gemini Live session first.');return;}
+ if(voiceOutcome){stopMicrophone('Ready for next report').then(toggleMicrophone);return;}
  if(voicePaused){voicePaused=false;$('finish-voice').textContent='Finish report';voiceLastResponseAt=0;
   voiceStage('voice-status','Listening again');voiceStage('voice-guidance','Speak your next report.');return;}
  if(!voiceTalkStarted){voiceFailure('No audio signal detected. Verify microphone input using Check microphone before sending to Gemini.');return;}
- voicePaused=true;socket.send(JSON.stringify({type:'audio_end'}));
+ voicePaused=true;setVoiceFlow(2);socket.send(JSON.stringify({type:'audio_end'}));
  $('finish-voice').textContent='Resume listening';
  voiceStage('voice-status','Audio turn submitted · Awaiting Gemini');
  voiceStage('voice-guidance','Gemini is processing your speech. If no reply arrives, the problem is upstream rather than browser capture; an alternative Live model may help.');
@@ -397,12 +447,14 @@ function bind(){
  $('voice-play-test').addEventListener('click',playTestAudio);
  $('voice-device').addEventListener('change',()=>voiceStage('voice-test-result','Device changed. Click Check microphone to test the selected input before starting Gemini voice.'));
  $('finish-voice').addEventListener('click',finishVoiceReport);
+ $('voice-read-result').addEventListener('click',speakVoiceOutcome);
+ $('voice-result-decisions').addEventListener('click',()=>{location.hash='#decisions';routeView();});
  $('token-status').textContent=sessionStorage.getItem('lifesync_supervisor')?'Saved for session':'Not saved';
 }
 async function initialize(){
  bind();renderAgents();renderDiff();$('clock').textContent=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date())+' IST';
  try{info=await api('/api/info');$('model-source').textContent=info.agents_llm_enabled?'Specialists: Gemini + policy fallback':'Specialists: deterministic rules';$('integration-source').textContent=info.mode==='LIVE_EXTERNAL'?'External integrations configured':'External integrations disabled';$('nlp-availability').textContent=info.text_enabled?'Gemini configured; intake may incur usage costs.':'Configure Gemini API key in Render to use natural-language reports.';$('voice-status').textContent=info.voice_enabled?'Gemini key configured · session not tested':'Gemini credentials not configured';voiceStage('check-gemini',info.voice_enabled?'Configured · not tested':'Not configured');$('mic').disabled=!info.voice_enabled;$('submit-natural').disabled=!info.text_enabled;$('vision-btn').disabled=!info.text_enabled;
-  await refresh();await hydrateTrace();startStream();routeView();setInterval(refresh,4500);
+  showTab(info.voice_enabled?'voice':'replay');await refresh();await hydrateTrace();startStream();routeView();setInterval(refresh,4500);
  }catch(e){notice('Unable to initialize command center: '+e.message,true,false)}
 }
 initialize();
