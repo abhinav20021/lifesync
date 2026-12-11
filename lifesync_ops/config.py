@@ -20,6 +20,7 @@ class Config:
     live_model: str = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
     text_model: str = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.8-flash")
     agents_use_gemini: bool = enabled("AGENTS_USE_GEMINI")
+    event_webhook_secret: str = os.getenv("EVENT_WEBHOOK_SECRET", "")
     external: bool = enabled("ENABLE_EXTERNAL_ACTIONS")
     snow_url: str = os.getenv("SERVICENOW_URL", "").rstrip("/")
     snow_user: str = os.getenv("SERVICENOW_USER", "")

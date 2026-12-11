@@ -16,6 +16,8 @@ from .store import Store
 from .integrations import execute,IntegrationError,twiml_call,validate_twilio
 from .voice import live_socket
 from .agents import AgentOrchestrator,TraceBus
+from .signals import TelemetryInput,forecast,valid_webhook
+from .reports import make_incident_pdf
 
 log=logging.getLogger(__name__)
 STATIC_DIR=Path(__file__).resolve().parent.parent/'static'
@@ -147,6 +149,49 @@ def make_app(cfg:Config|None=None):
         async with event_lock:
             try:return orchestrator.undo(run_id)
             except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+    @app.post('/api/telemetry/simulate')
+    async def simulate_signal(signal:TelemetryInput):
+        """Synthetic drift: incident before monitoring alert threshold, NOT a food safety promise."""
+        prediction=forecast(signal)
+        if not prediction['trigger']:
+            return {'forecast':prediction,'created_event':False}
+        report=EventInput(kind='cold_chain',equipment_id=signal.asset,
+                          temperature_c=signal.observed_temperature_c,source='api',
+                          note=('Synthetic sensor trend observed at '+str(signal.observed_temperature_c)+
+                                ' C, projected monitoring alert in '+str(prediction['minutes_to_monitoring_alert'])+
+                                ' min. Forecast unverified; physical inspection required.'))
+        async with event_lock:
+            result=await orchestrator.process(report)
+        return {'forecast':prediction,'created_event':True,'pipeline':result}
+
+    @app.post('/api/events/webhook')
+    async def signed_webhook(request:Request,x_lifesync_signature:str|None=Header(None)):
+        """HMAC-protected incoming event with independent model validation."""
+        raw=await request.body()
+        if len(raw)>8192:raise HTTPException(413,'Webhook payload too large')
+        if not valid_webhook(raw,x_lifesync_signature or '',cfg.event_webhook_secret):
+            raise HTTPException(403,'Invalid event signature')
+        try:inp=EventInput.model_validate_json(raw)
+        except Exception as exc:raise HTTPException(422,'Invalid event payload') from exc
+        async with event_lock:return await orchestrator.process(inp)
+
+    @app.get('/api/agents/handover')
+    def shift_handover():
+        s=engine.snapshot();ops=s['operations'];m=ops['metrics']
+        lines=[f"Store: {s['store']['store']}",f"Active reports: {len(s['active_events'])}",
+            f"Inventory held pending qualified review: {m['held_units']} units",
+            f"Orders needing human review: {m['orders_need_review']}",
+            f"Open tasks: {m['open_tasks']}",f"Pending approval actions: {sum(x['status']=='proposed' for x in s['proposals'])}"]
+        lines += ['Reported: '+e['kind']+' ('+e['id']+')' for e in s['active_events']]
+        lines += ['Next: '+t['title'] for t in ops['tasks'] if t['status']=='open'][:8]
+        return {'text':'\n'.join(lines),'lines':lines,'label':'Synthetic store briefing; no unverified fact treated as confirmed'}
+
+    @app.get('/api/reports/incident.pdf')
+    def incident_pdf(x_supervisor_token:str|None=Header(None)):
+        supervisor(x_supervisor_token)
+        data=make_incident_pdf(engine.snapshot())
+        return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="lifesync-synthetic-incident-record.pdf"'})
 
     @app.get('/api/agents/trace')
     def agent_trace(run_id:str|None=None,limit:int=150):

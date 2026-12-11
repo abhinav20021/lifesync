@@ -26,6 +26,7 @@ def initial_state():
         },
         'staff': {'pickers_scheduled':3,'pickers_reported_absent':0,'cashiers_scheduled':2,'cashiers_reported_absent':0,'coverage':'normal'},
         'inbound': {'DAIRY-07':{'name':'Dairy Supplier','eta_delay_minutes':0,'eta_status':'scheduled'}},
+        'nearby_sites': {'HITEC-02': {'name':'HITEC City support hub','dairy_surplus_reported':80,'verified_available':False}},
         'deliveries': {'active_routes':4,'reported_delays_minutes':0,'customer_contact_requests':0},
         'orders': [
             {'id':f'ORD-{i:04d}', 'sku':('MILK-1L' if i%4==0 else 'CURD-500' if i%6==0 else 'BREAD-400' if i%3==0 else 'EGGS-6'),
@@ -161,6 +162,15 @@ class OperationalWorld:
                      'text':p.get('text',action['title']),'source_action':aid,'created_at':t,'delivery':'local_only'}
                 s['notifications'].append(msg)
                 changes.append('Added message to INTERNAL demonstration inbox (not sent to Google Chat)')
+            elif kind=='internal_priority':
+                task('Review synthetic order picking priority; do not change customer promises','picking_priority','orders')
+                changes.append('Internal picking priority review opened; existing customer order promises unchanged')
+            elif kind=='stock_transfer':
+                task('Validate possible transfer from '+str(p.get('source_store'))+'; verify chilled transport first','transfer',p.get('source_store'))
+                changes.append('Opened transfer feasibility review ONLY; no stock moved or contact sent')
+            elif kind=='customer_message':
+                task('Review proposed customer ETA message; confirm verified ETA before sending','customer_comms',p.get('order_id'))
+                changes.append('Draft customer-message approval created; no messages sent')
             elif kind=='call':
                 task('Contact technician and verify acknowledgement','contact',p.get('recipient','tech'))
                 changes.append('Created contact request; no telephone call placed')

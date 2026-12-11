@@ -118,10 +118,21 @@ def generate(events):
         out.append(proposal('combined:cold+staff','chat','Escalate equipment + staffing constraint','Refrigeration response competes with reduced picking/maintenance capacity.','high',text=f'Equipment and staffing risks overlap at {STORE_ID}; supervisor review.'))
     if {'cold_chain','supplier_delay'}.issubset(kinds):
         out.append(proposal('combined:cold+delay','chat','Escalate dairy storage + inbound delay','Existing stock handling and replacement stock supply both disrupted.','high',text=f'Cold-chain failure overlaps supplier delay at {STORE_ID}; review customer commitments.'))
+    if {'cold_chain','supplier_delay'}.issubset(kinds):
+        out.append(proposal('combined:transfer','stock_transfer','Request inter-store chilled-stock feasibility review',
+             'HITEC-02 has 80 reported surplus units, but availability, cold-chain transport and quantity are NOT verified. Supervisor must authorize any contact or transfer.','high',
+             source_store='HITEC-02',target_store=STORE_ID,sku='MILK-1L',quantity=40))
+    if 'courier_delay' in kinds:
+        out.append(proposal('combined:customer_message','customer_message','Preview affected-order delivery update',
+             'A proposed Telugu/English customer update requires verified ETA and supervisor approval. Nothing is sent automatically.','high',
+             locale='te-IN',preview='Mee delivery delay avvachu. Updated ETA confirm chesi meeku cheptamu.',order_id='ORD-0005'))
     if {'cold_chain','supplier_delay','staff_absence'}.issubset(kinds):
         out.append(proposal('combined:triple','cross_event_review','Initiate store-wide continuity review','Equipment, staffing and inbound supply disruptions compound service exposure.','high',related_events=[e['id'] for e in events]))
     if {'demand_spike','staff_absence'}.issubset(kinds):
         out.append(proposal('combined:demand+staff','continuity_review','Prioritize orders with demand surge and reduced staffing','Peak picking work and reduced available capacity coincide; review before changing customer SLAs.','high'))
+    if {'demand_spike','staff_absence'}.issubset(kinds):
+        out.append(proposal('combined:internal_priority','internal_priority','Review internal picking task priority',
+             'Internal only and reversible. No shift reassignment or customer promise change.','medium'))
     if {'power_outage','cold_chain'}.issubset(kinds):
         out.append(proposal('combined:power+cold','continuity_review','Escalate combined electrical and cold-chain faults','Do not assume backup cooling; coordinate qualified assessment.','high'))
     if {'courier_delay','demand_spike'}.issubset(kinds):
