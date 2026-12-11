@@ -134,7 +134,9 @@ class Store:
             row=c.execute('SELECT * FROM actions WHERE id=?',(id,)).fetchone()
             if not row: raise ValueError('Unknown action')
             from .operations import initial_state
-            context={'assets':initial_state()['assets'],'inventory':initial_state()['inventory'], 'inbound':initial_state()['inbound']}
+            base=initial_state()
+            context={'assets':base['assets'],'inventory':base['inventory'],'inbound':base['inbound'],
+                     'pick_faces':base['pick_faces'],'quality_batches':base['quality_batches'],'orders':base['orders']}
             obj=self._parse(row)
             if guardian.check(obj,context,external=False)!=tier:
                 raise ValueError('Policy rejected system action')

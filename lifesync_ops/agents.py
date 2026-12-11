@@ -168,9 +168,13 @@ class PolicyGuardian:
     INTERNAL={'ticket','inventory_hold','order_review','order_exception','quality_review','staffing_review',
               'coverage_review','stock_review','replenishment_review','cycle_count','dispatch_review',
               'route_review','workload_review','safety_review','power_review','cross_event_review',
-              'continuity_review','chat','receipt_variance','receipt_recount','supplier_followup_draft'}
+              'continuity_review','chat','receipt_variance','receipt_recount','supplier_followup_draft',
+              'pick_face_observation','pick_face_replenishment','pick_face_order_review','pick_face_internal_notice',
+              'expiry_batch_hold','expiry_order_review','expiry_rotation_task',
+              'rider_wait_record','rider_dispatch_review','rider_order_review','rider_handoff_draft',
+              'capacity_pressure_record','capacity_order_review'}
     TIER1={'internal_priority','internal_task_reassignment'}
-    SUPERVISOR={'picking_priority_override','receipt_supervisor_ack'}
+    SUPERVISOR={'picking_priority_override','receipt_supervisor_ack','expiry_supervisor_ack','rider_supervisor_ack'}
     EXTERNAL={'call','external_chat','supplier_contact','customer_message','substitution','stock_transfer','servicenow_ticket'}
 
     def tier(self,action:dict, external=False)->int:
@@ -200,6 +204,27 @@ class PolicyGuardian:
                 raise ValueError('Unknown receiving SKU')
             if payload.get('supplier_id') not in context.get('inbound',{}):
                 raise ValueError('Unknown receiving supplier')
+        kind=action['kind']
+        if kind in ('expiry_batch_hold','expiry_order_review','expiry_rotation_task','expiry_supervisor_ack'):
+            b=context.get('quality_batches',{}).get(payload.get('batch_id'))
+            if not b or b['sku']!=payload.get('sku'):
+                raise ValueError('Unknown expiry batch or SKU mismatch')
+            if kind=='expiry_batch_hold' and (type(payload.get('days_until_expiry')) is not int
+               or not 0<=payload['days_until_expiry']<=3):
+                raise ValueError('Reported expiry interval invalid')
+        if kind in ('rider_wait_record','rider_dispatch_review','rider_order_review','rider_handoff_draft','rider_supervisor_ack'):
+            order=next((o for o in context.get('orders',[]) if o.get('id')==payload.get('order_id')),None)
+            if not order or order.get('status')!='packed':
+                raise ValueError('Handoff review requires an existing packed order')
+            if kind=='rider_wait_record' and (type(payload.get('wait_minutes')) is not int
+               or not 0<=payload['wait_minutes']<=240):
+                raise ValueError('Invalid rider wait duration')
+        if kind=='capacity_pressure_record' and (type(payload.get('affected_orders')) is not int
+            or not 0<payload['affected_orders']<=2500):
+            raise ValueError('Invalid demand surge size')
+        if kind in ('pick_face_observation','pick_face_replenishment','pick_face_order_review','pick_face_internal_notice'):
+            if payload.get('sku') not in context.get('pick_faces',{}):
+                raise ValueError('Unknown pick face')
         if 'quantity' in payload and (type(payload['quantity']) is not int or not 0<=payload['quantity']<=500):
             raise ValueError('Quantity outside approved range')
         if 'delay_minutes' in payload and (type(payload['delay_minutes']) is not int or not 0<=payload['delay_minutes']<=1440):
@@ -245,6 +270,14 @@ class GeminiStructured:
 
 ACTION_DEPARTMENTS={
     'receipt_variance':'Receiving',
+    'pick_face_observation':'Inventory','pick_face_replenishment':'Replenishment',
+    'pick_face_order_review':'Fulfilment','pick_face_internal_notice':'Picking',
+    'expiry_batch_hold':'Quality','expiry_order_review':'Fulfilment',
+    'expiry_rotation_task':'Inventory','expiry_supervisor_ack':'Supervisor',
+    'rider_wait_record':'Dispatch','rider_dispatch_review':'Dispatch',
+    'rider_order_review':'Fulfilment','rider_handoff_draft':'Delivery',
+    'rider_supervisor_ack':'Supervisor',
+    'capacity_pressure_record':'Workforce','capacity_order_review':'Fulfilment',
     'receipt_recount':'Inventory',
     'order_review':'Fulfilment',
     'supplier_followup_draft':'Replenishment',

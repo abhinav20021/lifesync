@@ -318,7 +318,7 @@ def make_app(cfg:Config|None=None):
             # Recheck after reservation: never knowingly execute an old plan revision.
             if reserved['version'] != store.version(reserved['store_id']):
                 raise IntegrationError('Operational context changed after authorization; action aborted')
-            if reserved['kind'] in ('picking_priority_override','receipt_supervisor_ack'):
+            if reserved['kind'] in ('picking_priority_override','receipt_supervisor_ack','expiry_supervisor_ack','rider_supervisor_ack'):
                 # Supervisor-only, internal demo-store operation. Never route to external POS APIs.
                 status,outcome='executed_demo',{'mode':'DEMO_STORE_ONLY',
                     'message':'Supervisor-authorized internal records only; no customer promises, stock acceptance, employees or external systems were changed.'}
