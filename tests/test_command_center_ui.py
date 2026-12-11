@@ -149,7 +149,8 @@ def test_no_plan_version_widgets_or_raw_agent_sources_are_shown(tmp_path):
         assert "$('plan-version')" not in js
         assert "$('plan-source')" not in js
         assert 'function analysisSourceLabel(source)' in js
-        assert 'Policy analysis · Gemini unavailable' in js
+        assert 'Policy analysis (AI unavailable)' in js
+        assert 'specialist assessments used policy-based analysis' in js
         assert 'Policy-based analysis' in js
         assert 'Gemini analysis' in js
         assert "agentResults[a.id].source||'rules'" not in js
@@ -217,7 +218,8 @@ def test_agent_cards_explain_gemini_failures_without_leaking_raw_backend_labels(
     with TestClient(make_app(Config(db_path=str(tmp_path/'gemini-diagnostics.db')))) as client:
         html=client.get('/').text
         js=client.get('/static/command-center.js').text
-        assert 'gemini-reasons-1' in html
+        assert '/static/command-center.js?v=' in html
+        assert 'agent-provider-notice' in js
         assert 'function geminiFailureLabel(reason)' in js
         assert 'Gemini request timed out' in js
         assert 'Gemini usage or rate limit reached' in js
@@ -225,5 +227,7 @@ def test_agent_cards_explain_gemini_failures_without_leaking_raw_backend_labels(
         assert 'Gemini model not available for this key' in js
         assert 'Gemini service temporarily unavailable' in js
         assert "evt.phase==='fallback'" in js
-        assert "geminiFailureLabel(x.failureReason)" in js
+        assert "reasons.map(geminiFailureLabel)" in js
+        assert "geminiFailureLabel(p.reason)" in js
+        assert "Provider details remain in the execution trace." in js
         assert 'id="agent-run-findings"' in html
