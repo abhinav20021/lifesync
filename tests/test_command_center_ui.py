@@ -73,5 +73,5 @@ def test_storepulse_name_and_accurate_next_step_ui(tmp_path):
         js=client.get('/static/command-center.js').text
         assert "a.kind==='picking_priority_override'" in js
         assert "View assigned tasks" in js
-        assert "if(to==='evidence')showEvidence('tasks')" in js
+        assert "if(to==='evidence')showEvidence('work')" in js
         assert 'sandbox actions completed' not in js
