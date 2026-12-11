@@ -110,14 +110,14 @@ class OperationalWorld:
                 wid='WO-'+uuid4().hex[:7].upper()
                 s['work_orders'].append({'id':wid,'title':action['title'],'status':'open','asset':p.get('asset'),
                                         'event':p.get('source_event'),'created_at':t,'source_action':aid})
-                changes.append('Created sandbox work order '+wid)
+                changes.append('Created demo-store work order '+wid)
             elif kind=='inventory_hold':
                 asset=p.get('asset','CHILL-01');n=0
                 for sku,entry in s['inventory'].items():
                     if entry['zone']==asset:
                         diff=entry['on_hand']-entry['held'];entry['held']=entry['on_hand'];n+=max(0,diff)
                 s['assets'][asset]['inspection']='requested';
-                changes.append(f'Placed {n} additional physical-stock units on digital inspection hold in the sandbox')
+                changes.append(f'Placed {n} additional physical-stock units on digital inspection hold in the demo store')
                 task('Qualified staff to check temperatures and follow site food-safety procedure','quality',asset)
             elif kind in ('order_review','order_exception','quality_review'):
                 flag_orders(sku=p.get('sku'),zone=p.get('asset'))
@@ -127,14 +127,14 @@ class OperationalWorld:
                 if role=='picker':s['staff']['pickers_reported_absent']=min(s['staff']['pickers_scheduled'],s['staff']['pickers_reported_absent']+1)
                 elif role=='cashier':s['staff']['cashiers_reported_absent']=min(s['staff']['cashiers_scheduled'],s['staff']['cashiers_reported_absent']+1)
                 s['staff']['coverage']='review_required'
-                changes.append('Updated sandbox shift coverage status; no employee reassigned')
+                changes.append('Updated demo-store shift coverage status; no employee reassigned')
                 task(action['title'],'staffing',role)
             elif kind in ('stock_review','replenishment_review'):
                 supplier=p.get('supplier_id')
                 if supplier in s['inbound']:
                     s['inbound'][supplier]['eta_delay_minutes']=p.get('delay_minutes',0)
                     s['inbound'][supplier]['eta_status']='reported_pending_supplier_confirmation'
-                    changes.append('Updated *reported* supplier ETA in sandbox; not confirmed by supplier')
+                    changes.append('Updated *reported* supplier ETA in demo store; not confirmed by supplier')
                 task(action['title'],'replenishment',supplier or p.get('sku','inventory'))
             elif kind=='cycle_count':
                 sku=p.get('sku','MILK-1L')
@@ -217,5 +217,5 @@ class OperationalWorld:
                 db.execute('UPDATE ops_effects SET undone=1 WHERE action_id=?',(r['action_id'],))
                 db.execute('UPDATE actions SET status=?,outcome=? WHERE id=?',
                            ('undone',json.dumps({'undo':'operator correction','run_id':run_id}),r['action_id']))
-                self.store.audit(db,'ops.undo',r['action_id'],'Reversible internal sandbox state restored, no external effect')
+                self.store.audit(db,'ops.undo',r['action_id'],'Reversible internal demo-store state restored, no external effect')
         return {'run_id':run_id,'undone_actions':[r['action_id'] for r in rows]}

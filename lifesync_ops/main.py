@@ -42,7 +42,7 @@ def make_app(cfg:Config|None=None):
         raise RuntimeError('PUBLIC_DEPLOYMENT requires APP_ACCESS_PASSWORD (16+ chars) and APP_SESSION_SECRET (32+ chars); APP_ACCESS_PASSWORD must differ from SUPERVISOR_TOKEN')
     store=Store(cfg.db_path)
     engine=Engine(store)
-    app=FastAPI(title='LifeSync Ops - Frontline Coordination MVP',version='0.1.0')
+    app=FastAPI(title='StorePulse Ops - Frontline Coordination MVP',version='0.1.0')
     trace_bus=TraceBus(store)
     orchestrator=AgentOrchestrator(engine,trace_bus,cfg)
     event_lock=__import__("asyncio").Lock()
@@ -89,7 +89,7 @@ def make_app(cfg:Config|None=None):
                 if p=='/' and request.method=='GET':
                     response=RedirectResponse('/login',status_code=303)
                 else:
-                    response=JSONResponse({'detail':'Sign in to LifeSync Ops first.'},status_code=401)
+                    response=JSONResponse({'detail':'Sign in to StorePulse Ops first.'},status_code=401)
             else:response=await call_next(request)
         else:response=await call_next(request)
         response.headers['X-Content-Type-Options']='nosniff'

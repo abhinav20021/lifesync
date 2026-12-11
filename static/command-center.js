@@ -1,4 +1,4 @@
-/* LifeSync Ops — feature-branch incident command UI.
+/* StorePulse Ops — feature-branch incident command UI.
    Every metric, effect, proposal and agent event comes from the backend.
    Sample inputs are explicitly synthetic. No external integration is called here. */
 'use strict';
@@ -63,7 +63,7 @@ function renderStats(s){
  $('side-approvals').textContent=(s.proposals||[]).filter(a=>a.status==='proposed').length;
 }
 const EFFECT_NAMES={ticket:'Maintenance work order',inventory_hold:'Inventory inspection hold',order_review:'Order exception review',order_exception:'Order exception review',quality_review:'Quality review',chat:'Internal coordination notice',call:'Technician contact request',staffing_review:'Workforce coverage review',coverage_review:'Workforce coverage review',stock_review:'Replenishment review',replenishment_review:'Replenishment review',cycle_count:'Cycle count',dispatch_review:'Dispatch review',route_review:'Route review',workload_review:'Capacity review',safety_review:'Safety inspection',power_review:'Facilities task',cross_event_review:'Continuity case',continuity_review:'Continuity case',stock_transfer:'Inter-store transfer proposal',customer_message:'Customer message proposal'};
-function actionTier(a){if(a.outcome?.tier!==undefined)return a.outcome.tier;if(a.kind==='stock_transfer'||a.kind==='customer_message'||a.kind==='call')return 2;if(a.kind==='dispose_stock'||a.kind==='refund'||a.kind==='release_stock')return 3;return 0;}
+function actionTier(a){if(a.outcome?.tier!==undefined)return a.outcome.tier;if(a.kind==='stock_transfer'||a.kind==='customer_message'||a.kind==='call'||a.kind==='picking_priority_override')return 2;if(a.kind==='dispose_stock'||a.kind==='refund'||a.kind==='release_stock')return 3;return 0;}
 function renderDecisions(s){
  const pending=(s.proposals||[]).filter(x=>x.status==='proposed');$('decision-count').textContent=`${pending.length} pending`;
  $('decision-list').innerHTML=pending.length?pending.map(a=>{
@@ -79,7 +79,7 @@ function renderEvidence(s){const o=s.operations||{};const mode=selectedEvidence;
  if(mode==='inventory'){
   rows=`<table class="data-table"><thead><tr><th>SKU / ITEM</th><th>ZONE</th><th>ON HAND</th><th>HELD</th><th>AVAILABLE</th><th>STATUS</th></tr></thead><tbody>${Object.entries(o.inventory||{}).map(([sku,x])=>`<tr><td>${safe(x.name)}<br><span class="muted-text">${safe(sku)}</span></td><td>${safe(x.zone)}</td><td class="metric-num">${x.on_hand}</td><td class="metric-num">${x.held}</td><td class="metric-num">${x.on_hand-x.held}</td><td><span class="data-tag ${x.held?'warn':'ok'}">${x.held?'Inspection hold':'Available'}</span></td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='orders'){
-  const all=o.orders||[];const flagged=all.filter(x=>x.attention);rows=`<div class="muted-line">${flagged.length} flagged for human review from ${all.length} synthetic orders. No customer order has been cancelled.</div><table class="data-table"><thead><tr><th>ORDER</th><th>SKU</th><th>REPORTED STATUS</th><th>DUE IN</th><th>ATTENTION</th></tr></thead><tbody>${(flagged.length?flagged:all.slice(0,8)).slice(0,18).map(x=>`<tr><td>${safe(x.id)}</td><td>${safe(x.sku)}</td><td>${safe(words(x.status))}</td><td>${safe(x.due_in_minutes)} min</td><td><span class="data-tag ${x.attention?'warn':'ok'}">${x.attention?'Needs review':'None'}</span></td></tr>`).join('')}</tbody></table>`;
+  const all=o.orders||[];const flagged=all.filter(x=>x.attention);const prioritized=all.filter(x=>x.priority==='expedite');const display=[...new Map([...prioritized,...flagged,...all].map(x=>[x.id,x])).values()];rows=`<div class="muted-line">${flagged.length} flagged for human review from ${all.length} synthetic orders. No customer order has been cancelled.</div><table class="data-table"><thead><tr><th>ORDER</th><th>SKU</th><th>REPORTED STATUS</th><th>DUE IN</th><th>ATTENTION</th><th>PICKING PRIORITY</th></tr></thead><tbody>${display.slice(0,18).map(x=>`<tr><td>${safe(x.id)}</td><td>${safe(x.sku)}</td><td>${safe(words(x.status))}</td><td>${safe(x.due_in_minutes)} min</td><td><span class="data-tag ${x.attention?'warn':'ok'}">${x.attention?'Needs review':'None'}</span></td><td><span class="data-tag ${x.priority==='expedite'?'warn':'ok'}">${x.priority==='expedite'?'Expedite (approved)':'Standard'}</span></td></tr>`).join('')}</tbody></table>`;
  }else if(mode==='staff'){
   const x=o.staff||{};rows=`<table class="data-table"><thead><tr><th>ROLE</th><th>SCHEDULED</th><th>REPORTED ABSENT</th><th>AVAILABLE</th><th>COVERAGE</th></tr></thead><tbody><tr><td>Pickers</td><td>${x.pickers_scheduled??'—'}</td><td>${x.pickers_reported_absent??0}</td><td>${Math.max(0,(x.pickers_scheduled??0)-(x.pickers_reported_absent??0))}</td><td><span class="data-tag ${(x.pickers_reported_absent??0)?'warn':'ok'}">${safe(words(x.coverage))}</span></td></tr><tr><td>Cashiers</td><td>${x.cashiers_scheduled??'—'}</td><td>${x.cashiers_reported_absent??0}</td><td>${Math.max(0,(x.cashiers_scheduled??0)-(x.cashiers_reported_absent??0))}</td><td>Reported roster</td></tr></tbody></table><p class="helper">Workforce status is reported; no employees are reassigned by this agent.</p>`;
  }else if(mode==='supply'){
@@ -142,7 +142,7 @@ function mergeSpeech(previous,fragment){
 }
 function finishTranscript(){speechBubble=null;}
 function say(w,chunk){
- const speaker=w==='operator'?'Worker':'LifeSync';
+ const speaker=w==='operator'?'Worker':'StorePulse';
  if(!speechBubble||speechBubble.speaker!==speaker){
    finishTranscript();const p=document.createElement('p');p.className='voice-utterance';
    const b=document.createElement('b');b.textContent=speaker+': ';
@@ -159,9 +159,10 @@ function showVoiceOutcome(d){
  voiceOutcome=d;setVoiceFlow(3);const box=$('voice-result');if(!box)return;box.hidden=false;
  $('voice-result-title').textContent=d.title||'Report coordinated';
  $('voice-result-summary').textContent=d.headline||'Report recorded; review the operational changes.';
- $('voice-result-done').textContent=String(d.auto_executed??0)+' sandbox actions completed · Plan v'+String(d.plan_version??'—');
- $('voice-result-pending').textContent=d.pending?.length?'Awaiting supervisor: '+d.pending.join('; '):'No external calls or messages were sent.';
- $('voice-result-next').textContent=d.next_step||'Review pending tasks and approvals.';
+ $('voice-result-done').textContent=String(d.auto_executed??0)+' internal demo-store updates completed · Plan v'+String(d.plan_version??'—');
+ $('voice-result-pending').textContent=d.pending?.length?'Supervisor decision awaiting review: '+d.pending.join('; '):'No supervisor approval required for this report. Open tasks are available in Store Evidence.';
+ $('voice-result-next').textContent=d.next_step||'Review the assigned tasks and any supervisor approvals.';
+ $('voice-result-decisions').textContent=d.next_destination==='decisions'?'Review supervisor decision':'View assigned tasks';
 }
 function speakVoiceOutcome(){
  if(!voiceOutcome||!('speechSynthesis' in window))return;
@@ -336,7 +337,7 @@ async function toggleMicrophone(){
    let d;try{d=JSON.parse(e.data);}catch{return;}
    if(d.type==='ready'){
     voiceModelReady=true;voiceStage('check-gemini','Session ready');voiceStage('voice-status',`Listening · ${d.model||'Gemini Live'}`);
-    voiceStage('voice-guidance','Describe the issue once; LifeSync asks only for missing required facts.');
+    voiceStage('voice-guidance','Describe the issue once; StorePulse asks only for missing required facts.');
     if($('finish-voice'))$('finish-voice').disabled=false;
     // Connection status is not a chat message.
    }else if(d.type==='audio'){voiceLastResponseAt=Date.now();playback(d.data);}
@@ -357,7 +358,7 @@ async function toggleMicrophone(){
     clearTimeout(voiceResultTimer);voiceResultTimer=setTimeout(()=>{
      if(voiceOutcome&&!modelSpoke)voiceStage('voice-guidance','Use Read next steps aloud if Gemini did not speak the outcome.');
     },5000);
-   }else if(d.type==='draft')say('LifeSync','Draft ready.');
+   }else if(d.type==='draft')say('StorePulse','Draft ready.');
    else if(d.type==='error')voiceFailure('Gemini Live returned an error: '+d.message);
   };
   ws.onerror=()=>{voiceStage('check-websocket','Connection error');voiceFailure('Voice connection failed. Check browser network access and Render service logs.');};
@@ -389,7 +390,7 @@ function routeView(){
  document.querySelectorAll('[data-workspace]').forEach(view=>{view.hidden=view.dataset.workspace!==key;});
  document.querySelectorAll('[data-nav-view]').forEach(link=>{const yes=link.dataset.navView===key;link.classList.toggle('active',yes);if(yes)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');});
  const crumb=document.querySelector('.breadcrumb');if(crumb)crumb.textContent='OPERATIONS  /  KONDAPUR-01  /  '+VIEW_NAMES[key];
- document.title='LifeSync Ops | '+VIEW_NAMES[key].replace(/(^|\s)\S/g,s=>s.toUpperCase());
+ document.title='StorePulse Ops | '+VIEW_NAMES[key].replace(/(^|\s)\S/g,s=>s.toUpperCase());
  window.scrollTo({top:0,behavior:'instant'});
 }
 function contextRow(title,description,tone=''){return `<div class="context-row ${tone}"><strong>${safe(title)}</strong><span>${safe(description)}</span></div>`;}
@@ -448,7 +449,7 @@ function bind(){
  $('voice-device').addEventListener('change',()=>voiceStage('voice-test-result','Device changed. Click Check microphone to test the selected input before starting Gemini voice.'));
  $('finish-voice').addEventListener('click',finishVoiceReport);
  $('voice-read-result').addEventListener('click',speakVoiceOutcome);
- $('voice-result-decisions').addEventListener('click',()=>{location.hash='#decisions';routeView();});
+ $('voice-result-decisions').addEventListener('click',()=>{const to=voiceOutcome?.next_destination==='decisions'?'decisions':'evidence';if(to==='evidence')showEvidence('tasks');location.hash='#'+to;routeView();});
  $('token-status').textContent=sessionStorage.getItem('lifesync_supervisor')?'Saved for session':'Not saved';
 }
 async function initialize(){

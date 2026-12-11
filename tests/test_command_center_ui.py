@@ -61,3 +61,17 @@ def test_rollback_is_not_a_global_dashboard_banner(tmp_path):
         js = client.get('/static/command-center.js').text
         assert 'if(r.auto_executed?.length)startUndo(r.run_id)' in js
         assert 'if(d.run_id&&Number(d.auto_executed)>0)startUndo(d.run_id)' in js
+
+
+def test_storepulse_name_and_accurate_next_step_ui(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'brand.db')))) as client:
+        page=client.get('/').text
+        assert 'StorePulse Ops' in page
+        assert 'LifeSync Ops' not in page
+        assert 'SANDBOX EFFECTS' not in page
+        assert 'DEMO STORE' in page
+        js=client.get('/static/command-center.js').text
+        assert "a.kind==='picking_priority_override'" in js
+        assert "View assigned tasks" in js
+        assert "if(to==='evidence')showEvidence('tasks')" in js
+        assert 'sandbox actions completed' not in js
