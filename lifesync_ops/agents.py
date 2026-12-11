@@ -180,7 +180,7 @@ class PolicyGuardian:
             if payload['asset']!='POWER-SUPPLY':raise ValueError('Unknown asset')
         if 'sku' in payload and payload['sku'] not in context.get('inventory',{}):
             raise ValueError('Unknown SKU')
-        if kind=='picking_priority_override' and (type(payload.get('max_orders')) is not int or not 1<=payload['max_orders']<=5):
+        if action['kind']=='picking_priority_override' and (type(payload.get('max_orders')) is not int or not 1<=payload['max_orders']<=5):
             raise ValueError('Picking priority limit must be between 1 and 5')
         if 'quantity' in payload and (type(payload['quantity']) is not int or not 0<=payload['quantity']<=500):
             raise ValueError('Quantity outside approved range')
