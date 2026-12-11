@@ -55,12 +55,12 @@ class AgentSpec:
 
 
 AGENT_SPECS = (
-    AgentSpec('Cold Chain & Inventory', 'Identify stock potentially affected; never assert safety or make a shelf-life guarantee.', frozenset({'inventory', 'assets', 'observations', 'receiving'})),
-    AgentSpec('Order Fulfilment', 'Find linked orders needing review; never modify customer promises.', frozenset({'orders', 'inventory', 'receiving'})),
-    AgentSpec('Workforce', 'Compare reported staffing capacity to workload and identify coverage conflicts.', frozenset({'staff', 'orders'})),
-    AgentSpec('Supplier & Replenishment', 'Identify reported inbound delays and flag unconfirmed ETAs.', frozenset({'inbound', 'inventory', 'receiving'})),
-    AgentSpec('Dispatch & Delivery', 'Assess reported route delay and review queue.', frozenset({'deliveries', 'orders'})),
-    AgentSpec('Safety & Compliance', 'Escalate evidence gaps and checks without food-safety verdicts.', frozenset({'assets', 'observations'})),
+    AgentSpec('Cold Chain & Inventory', 'Identify stock potentially affected; never assert safety or make a shelf-life guarantee.', frozenset({'inventory', 'assets', 'observations', 'receiving','pick_faces','quality_batches'})),
+    AgentSpec('Order Fulfilment', 'Find linked orders needing review; never modify customer promises.', frozenset({'orders', 'inventory', 'receiving','pick_faces','quality_batches','handoff_exceptions'})),
+    AgentSpec('Workforce', 'Compare reported staffing capacity to workload and identify coverage conflicts.', frozenset({'staff', 'orders','capacity_pressure'})),
+    AgentSpec('Supplier & Replenishment', 'Identify reported inbound delays and flag unconfirmed ETAs.', frozenset({'inbound', 'inventory', 'receiving','pick_faces','quality_batches'})),
+    AgentSpec('Dispatch & Delivery', 'Assess reported route delay and review queue.', frozenset({'deliveries', 'orders','handoff_exceptions'})),
+    AgentSpec('Safety & Compliance', 'Escalate evidence gaps and checks without food-safety verdicts.', frozenset({'assets', 'observations','quality_batches'})),
 )
 
 
@@ -134,6 +134,18 @@ class SpecialistAgent:
             count=sum(int(v.get('on_hand',0))-int(v.get('held',0)) for v in context.get('inventory',{}).values() if v.get('zone')=='CHILL-01')
             relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch'})
             reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
+            pick_reports=[e['details'] for e in events if e['kind']=='pick_face_empty']
+            exp_reports=[e['details'] for e in events if e['kind']=='near_expiry_batch']
+            if not relevant and exp_reports:
+                batches=context.get('quality_batches',{})
+                qty=sum(int(batches.get(d.get('batch_id'),{}).get('quantity',0)) for d in exp_reports)
+                return Finding(agent=name,summary=f'{qty} batch units need qualified inspection; stock release remains gated',
+                               impacts=['Quality-held units not pickable'],evidence=['Batch and SKU inventory records'])
+            if not relevant and pick_reports:
+                faces=context.get('pick_faces',{})
+                sku=pick_reports[-1]['sku'];reserve=faces.get(sku,{}).get('reserve_units',0)
+                return Finding(agent=name,summary=f'{sku} reported missing at pick face; {reserve} reserve units listed, physical check required',
+                               impacts=['Pick location unavailable until verified'],evidence=['Pick-face and inventory records'])
             if not relevant and reports:
                 short=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in reports)
                 return Finding(agent=name,summary=f'{short} reported inbound units require physical recount across {len(reports)} active receiving report(s); accepted inventory unchanged',
@@ -142,25 +154,37 @@ class SpecialistAgent:
             return Finding(agent=name,summary=finding,impacts=['Unverified cold-chain exposure'] if relevant else [],evidence=['Inventory ledger', 'Reported sensor data only'])
         if name=='Order Fulfilment':
             queued=[o for o in context.get('orders',[]) if not o.get('attention')]
-            relevant=bool(kinds&{'cold_chain','demand_spike','stock_mismatch','courier_delay','customer_complaint','receiving_shortage'})
+            relevant=bool(kinds&{'cold_chain','demand_spike','stock_mismatch','courier_delay','customer_complaint','receiving_shortage','pick_face_empty','near_expiry_batch','rider_handoff_delay','peak_staff_gap'})
             return Finding(agent=name,summary=f'{len(queued)} orders not yet flagged; assess overlap' if relevant else 'No reported order disruption',impacts=['Human order review may be needed'] if relevant else [],evidence=['Internal order record'])
         if name=='Workforce':
             staff=context.get('staff',{});available=max(0,staff.get('pickers_scheduled',0)-staff.get('pickers_reported_absent',0))
-            relevant=bool(kinds&{'staff_absence','demand_spike'})
-            return Finding(agent=name,summary=f'{available} reported pickers available',impacts=['Coverage review required'] if relevant else [],evidence=['Reported shift roster'])
+            relevant=bool(kinds&{'staff_absence','demand_spike','peak_staff_gap'})
+            extra=sum(int(e['details'].get('affected_orders',0)) for e in events if e['kind']=='peak_staff_gap')
+            return Finding(agent=name,summary=f'{available} current pickers; {extra} additional orders reported' if extra else f'{available} reported pickers available',
+                           impacts=['Capacity and workload verification'] if relevant else [],evidence=['Current roster and reported incoming load'])
         if name=='Supplier & Replenishment':
-            relevant=bool(kinds&{'supplier_delay','receiving_shortage'})
+            relevant=bool(kinds&{'supplier_delay','receiving_shortage','pick_face_empty','near_expiry_batch'})
             receiving_reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
             if receiving_reports:
                 count=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in receiving_reports)
                 return Finding(agent=name,summary=f'{count} inbound units reported short across {len(receiving_reports)} active receiving report(s); supplier follow-up must be verified',
                                impacts=['Receiving variance affects replenishment planning'],evidence=['Receiving records and internal follow-up'])
+            face_reports=[e['details'] for e in events if e['kind']=='pick_face_empty']
+            if face_reports:
+                sku=face_reports[-1]['sku'];qty=context.get('pick_faces',{}).get(sku,{}).get('reserve_units',0)
+                return Finding(agent=name,summary=f'{qty} reserve units listed for {sku}; verify before pick-face replenishment',
+                               impacts=['Pick-face replenishment check'],evidence=['Pick-face reserve ledger'])
             return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No inbound exception reported',impacts=['Stock replenishment / receiving variance review'] if relevant else [],evidence=['Reported supplier ETA and receipt ledger'])
         if name=='Dispatch & Delivery':
-            relevant=bool(kinds&{'courier_delay','demand_spike'})
+            relevant=bool(kinds&{'courier_delay','demand_spike','rider_handoff_delay','peak_staff_gap'})
+            handoffs=[e['details'] for e in events if e['kind']=='rider_handoff_delay']
+            if handoffs:
+                d=handoffs[-1]
+                return Finding(agent=name,summary=f'Packed {d["order_id"]} waiting {d["wait_minutes"]} minutes; rider unconfirmed',
+                               impacts=['Handoff exception requires dispatch owner'],evidence=['Packed-order record'])
             return Finding(agent=name,summary='Review dispatch delay against order deadlines' if relevant else 'No reported dispatch incident',impacts=['Potential delivery delay'] if relevant else [],evidence=['Internal delivery record'])
-        relevant=bool(kinds&{'cold_chain','power_outage','customer_complaint','safety_hazard'})
-        return Finding(agent=name,summary='Qualified staff verification required' if relevant else 'No reported safety hazard',impacts=['Do not release affected stock without qualified decision'] if relevant else [],evidence=['Unverified worker reports'])
+        relevant=bool(kinds&{'cold_chain','power_outage','customer_complaint','safety_hazard','near_expiry_batch'})
+        return Finding(agent=name,summary='Qualified batch inspection required' if 'near_expiry_batch' in kinds else ('Qualified staff verification required' if relevant else 'No reported safety hazard'),impacts=['Do not release affected stock without qualified decision'] if relevant else [],evidence=['Unverified worker reports'])
 
 
 class PolicyGuardian:
