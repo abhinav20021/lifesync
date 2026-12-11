@@ -133,9 +133,9 @@ class SpecialistAgent:
         if name=='Cold Chain & Inventory':
             count=sum(int(v.get('on_hand',0))-int(v.get('held',0)) for v in context.get('inventory',{}).values() if v.get('zone')=='CHILL-01')
             relevant=bool(kinds&{'cold_chain','power_outage','stock_mismatch'})
-            receiving=context.get('receiving',[])
-            if not relevant and 'receiving_shortage' in kinds:
-                short=sum(int(x.get('shortfall',0)) for x in receiving)
+            reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
+            if not relevant and reports:
+                short=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in reports)
                 return Finding(agent=name,summary=f'{short} reported inbound units require physical recount; accepted inventory unchanged',
                                impacts=['Receiving count verification required'],evidence=['Receiving variance ledger'])
             finding=(f'{count} unheld CHILL-01 units need inspection review' if relevant else 'No reported cold-chain disruption')
@@ -150,8 +150,9 @@ class SpecialistAgent:
             return Finding(agent=name,summary=f'{available} reported pickers available',impacts=['Coverage review required'] if relevant else [],evidence=['Reported shift roster'])
         if name=='Supplier & Replenishment':
             relevant=bool(kinds&{'supplier_delay','receiving_shortage'})
-            if 'receiving_shortage' in kinds and context.get('receiving'):
-                count=sum(int(x.get('shortfall',0)) for x in context['receiving'])
+            receiving_reports=[e.get('details',{}) for e in events if e['kind']=='receiving_shortage']
+            if receiving_reports:
+                count=sum(int(d['expected_quantity'])-int(d['received_quantity']) for d in receiving_reports)
                 return Finding(agent=name,summary=f'{count} inbound units reported short; supplier follow-up must be verified',
                                impacts=['Receiving variance affects replenishment planning'],evidence=['Receiving records and internal follow-up'])
             return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No inbound exception reported',impacts=['Stock replenishment / receiving variance review'] if relevant else [],evidence=['Reported supplier ETA and receipt ledger'])
