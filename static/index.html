@@ -6,8 +6,8 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>StorePulse Ops | Event-to-Action Coordination</title>
 <meta content="#13272e" name="theme-color"/>
-<link href="/static/command-center.css?v=coordination-1" rel="stylesheet"/>
-<script defer="" src="/static/command-center.js?v=coordination-1"></script>
+<link href="/static/command-center.css?v=coordination-2" rel="stylesheet"/>
+<script defer="" src="/static/command-center.js?v=coordination-2"></script>
 </head>
 <body>
 <div class="app-frame">
@@ -52,7 +52,7 @@
     <span>Internal records update immediately after policy checks. Outside contacts and consequential changes need approval.</span>
     <button class="btn secondary small" id="coordination-review" type="button" hidden>Review supervisor decisions</button>
   </div>
-</section><details class="panel voice-health-panel id="voice-health-panel"><summary class="voice-support-toggle">Microphone settings &amp; troubleshooting (optional)</summary><div class="voice-support-content"><div class="section-head"><div><span class="eyebrow">OPTIONAL TROUBLESHOOTING</span><h2>Microphone settings</h2><p>Only needed if voice input is not captured.</p></div><button class="btn secondary" id="voice-check" type="button">Check microphone (4s)</button></div><div class="voice-check-grid" id="voice-check-grid" hidden><div><span class="eyebrow">BROWSER MIC</span><strong id="check-mic">Not checked</strong></div><div><span class="eyebrow">AUDIO CAPTURE</span><strong id="check-capture">Not started</strong></div><div><span class="eyebrow">SERVER WEBSOCKET</span><strong id="check-websocket">Disconnected</strong></div><div><span class="eyebrow">GEMINI LIVE SESSION</span><strong id="check-gemini">Not tested</strong></div></div><div class="voice-input-setup" aria-label="Microphone input selection and test">
+</section><details class="panel voice-health-panel" id="voice-health-panel"><summary class="voice-support-toggle">Microphone settings &amp; troubleshooting (optional)</summary><div class="voice-support-content"><div class="section-head"><div><span class="eyebrow">OPTIONAL TROUBLESHOOTING</span><h2>Microphone settings</h2><p>Only needed if voice input is not captured.</p></div><button class="btn secondary" id="voice-check" type="button">Check microphone (4s)</button></div><div class="voice-check-grid" id="voice-check-grid" hidden><div><span class="eyebrow">BROWSER MIC</span><strong id="check-mic">Not checked</strong></div><div><span class="eyebrow">AUDIO CAPTURE</span><strong id="check-capture">Not started</strong></div><div><span class="eyebrow">SERVER WEBSOCKET</span><strong id="check-websocket">Disconnected</strong></div><div><span class="eyebrow">GEMINI LIVE SESSION</span><strong id="check-gemini">Not tested</strong></div></div><div class="voice-input-setup" aria-label="Microphone input selection and test">
 <label for="voice-device">Microphone source<select id="voice-device"><option value="">System default microphone</option></select></label>
 <label class="voice-processing"><input id="voice-raw" type="checkbox"/> Try without browser noise suppression</label>
 <button class="btn secondary" id="voice-play-test" type="button" disabled>Listen to last mic test</button>

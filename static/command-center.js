@@ -35,6 +35,7 @@ let voiceModelReady=false,voicePacketCount=0,voiceError='',silentSink=null,lastV
 let voiceTransmitted=0,voiceNonSilent=0,voiceLastSpeechAt=0,voiceStartedAt=0,voiceLastResponseAt=0;
 let voiceSignalWatch=null,voicePaused=false,voiceTestAudio=null,voiceTestInProgress=false,voiceNoInputReported=false;
 let speechBubble=null,voiceOutcome=null,modelSpoke=false,voiceResultTimer=null;
+let voicePreroll=[]; // Bounded PCM captured while Gemini finishes connecting.
 
 async function api(url,method='GET',body=null,supervisor=false){
  const headers={};if(method!=='GET')headers['Content-Type']='application/json';
@@ -351,13 +352,13 @@ async function stopMicrophone(reason='Disconnected'){
  
  if($('voice-meter-fill'))$('voice-meter-fill').style.width='0%';
  if($('finish-voice')){$('finish-voice').disabled=true;$('finish-voice').textContent='Finish report';}
- clearInterval(voiceSignalWatch);voiceSignalWatch=null;voicePaused=false;
+ clearInterval(voiceSignalWatch);voiceSignalWatch=null;voicePaused=false;voicePreroll=[];lastVoiceLevel=0;
 }
 async function toggleMicrophone(){
  if(socket){await stopMicrophone('Stopped by operator');return;}
  clearTimeout(voiceResultTimer);voiceOutcome=null;modelSpoke=false;
  $('voice-result').hidden=true;setVoiceFlow(0);speechBubble=null;$('transcript').replaceChildren();
- voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;voiceTransmitted=0;voiceNonSilent=0;voiceLastSpeechAt=0;voiceStartedAt=Date.now();voicePaused=false;voiceNoInputReported=false;voiceLastResponseAt=0;
+ voiceError='';$('voice-problem').hidden=true;voicePacketCount=0;voiceTalkStarted=false;voiceTransmitted=0;voiceNonSilent=0;voiceLastSpeechAt=0;voiceStartedAt=Date.now();voicePaused=false;voiceNoInputReported=false;voiceLastResponseAt=0;voicePreroll=[];lastVoiceLevel=0;
  if(!info?.voice_enabled){voiceFailure('Gemini credentials are not configured on this staging service. Check its Render environment settings.');return;}
  if(!window.isSecureContext&&!['localhost','127.0.0.1'].includes(location.hostname)){voiceFailure('HTTPS is required for microphone capture.');return;}
  try{
@@ -379,16 +380,23 @@ async function toggleMicrophone(){
   worklet.port.onmessage=e=>{
    if(e.data instanceof ArrayBuffer){
     voicePacketCount++;
-    // Only transmit speech and short trailing silence; never stream dead-input silence indefinitely.
-    const recentlyActive=voiceLastSpeechAt && Date.now()-voiceLastSpeechAt<2000;
-    if(!voicePaused && (recentlyActive||lastVoiceLevel>1) && ws.readyState===WebSocket.OPEN && voiceModelReady && ws.bufferedAmount<120_000){
-      ws.send(e.data);voiceTransmitted++;
+    // Gemini's server-side VAD expects continuous PCM. Filtering low-level packets
+    // clipped quiet Telugu/Hindi speech and could leave the provider idle.
+    if(!voicePaused && ws.readyState===WebSocket.OPEN){
+      if(!voiceModelReady){
+        voicePreroll.push(e.data);
+        if(voicePreroll.length>30)voicePreroll.shift(); // only 1.2s, never unbounded audio
+      }else if(ws.bufferedAmount<256_000){
+        ws.send(e.data);voiceTransmitted++;
+      }else if(voicePacketCount%50===0){
+        voiceStage('voice-guidance','Network is slow: microphone audio is temporarily backlogged. Continue speaking or reconnect.');
+      }
     }
     if(voicePacketCount%12===0)voiceStage('voice-chunks',voicePacketCount+' captured · '+voiceTransmitted+' transmitted · '+voiceNonSilent+' with signal');
    }else if(e.data?.type==='level'){
     const rms=e.data.rms||0;const level=signalPercent(rms);lastVoiceLevel=level;
     $('voice-meter-fill').style.width=level+'%';
-    if(rms>=0.0018){voiceNonSilent++;voiceLastSpeechAt=Date.now();voiceTalkStarted=true;voiceNoInputReported=false;}
+    if(rms>=0.0007){voiceNonSilent++;voiceLastSpeechAt=Date.now();voiceTalkStarted=true;voiceNoInputReported=false;}
    }else if(e.data?.type==='input_missing'){
     voiceStage('check-capture','No microphone samples reaching audio processor');
    }
@@ -401,8 +409,8 @@ async function toggleMicrophone(){
      voiceNoInputReported=true;voiceStage('check-capture','Silent audio — no usable speech');
      voiceStage('voice-guidance','Gemini is connected but receives no spoken signal. Stop voice, select the microphone source and use the four-second local test.');
    }
-   if(duration>28000&&!voiceTalkStarted){
-     const message='Stopped after 28 seconds of silent microphone input. Choose an input device and verify it with Check microphone.';
+   if(duration>28000&&!voiceTalkStarted&&!voicePaused&&!voiceLastResponseAt&&voiceModelReady){
+     const message='No speech was detected in this session. Choose your microphone and use Check microphone, then start again.';
      stopMicrophone(message).then(()=>voiceFailure(message));
    }
    if(voiceTalkStarted&&Date.now()-voiceLastSpeechAt>11000&&!voiceLastResponseAt&&!voicePaused){
@@ -414,6 +422,12 @@ async function toggleMicrophone(){
    let d;try{d=JSON.parse(e.data);}catch{return;}
    if(d.type==='ready'){
     voiceModelReady=true;voiceStage('check-gemini','Session ready');voiceStage('voice-status',`Listening · ${d.model||'Gemini Live'}`);
+    // Preserve the start of a report spoken while the upstream handshake completed.
+    for(const packet of voicePreroll){
+      if(ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>=256_000)break;
+      ws.send(packet);voiceTransmitted++;
+    }
+    voicePreroll=[];
     voiceStage('voice-guidance','Describe the issue once; StorePulse asks only for missing required facts.');
     if($('finish-voice'))$('finish-voice').disabled=false;
     // Connection status is not a chat message.

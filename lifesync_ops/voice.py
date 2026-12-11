@@ -161,7 +161,8 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
     except Exception as exc:
         log.exception('Gemini Live bridge failed')
         explanation=str(exc).lower()
-        cause=('Model/API access rejected, or model unavailable for this key' if any(x in explanation for x in ('permission', 'not found', '404', '403', 'unsupported', 'invalid api key')) else
+        cause=('Gemini session expired due to inactivity; reconnect and begin your report promptly' if 'client inactivity' in explanation else
+               'Model/API access rejected, or model unavailable for this key' if any(x in explanation for x in ('permission', 'not found', '404', '403', 'unsupported', 'invalid api key')) else
                'Quota or rate limit exceeded' if any(x in explanation for x in ('quota', '429', 'resource_exhausted', 'rate limit')) else
                'Upstream Gemini Live connection interrupted')
         try:await ws.send_json({'type':'error','message':cause+'; inspect the Render service logs for diagnostics.'})
