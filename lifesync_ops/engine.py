@@ -275,6 +275,31 @@ def generate(events,context=None):
              'Physical stock verification and picking activity compete for available staff.','high'))
     if {'stock_mismatch','supplier_delay'}.issubset(kinds):
         out.append(proposal('combined:stock+supplier','continuity_review','Escalate replenishment uncertainty','Recorded stock accuracy and delivery ETA are both uncertain.','high'))
+    # Keep the exact event dependencies with compound actions, including after approval or resolution.
+    compound_kinds={
+        'cold+staff':{'cold_chain','staff_absence'},
+        'cold+delay':{'cold_chain','supplier_delay'},
+        'transfer':{'cold_chain','supplier_delay'},
+        'customer_message':{'courier_delay'},
+        'triple':{'cold_chain','supplier_delay','staff_absence'},
+        'demand+staff':{'demand_spike','staff_absence'},
+        'internal_priority':{'demand_spike','staff_absence'},
+        'power+cold':{'power_outage','cold_chain'},
+        'courier+demand':{'courier_delay','demand_spike'},
+        'receiving+peak':{'receiving_shortage','peak_staff_gap'},
+        'face+peak':{'pick_face_empty','peak_staff_gap'},
+        'expiry+face':{'near_expiry_batch','pick_face_empty'},
+        'handoff+peak':{'rider_handoff_delay','peak_staff_gap'},
+        'receiving+demand':{'receiving_shortage','demand_spike'},
+        'receiving+staff':{'receiving_shortage','staff_absence'},
+        'stock+supplier':{'stock_mismatch','supplier_delay'},
+    }
+    for a in out:
+        key=a['event_key']
+        if key.startswith('combined:'):
+            related=compound_kinds.get(key.split(':',1)[1],set())
+            if related:
+                a['payload']['related_events']=[e['id'] for e in events if e['kind'] in related]
     return out
 
 
@@ -324,6 +349,7 @@ class Engine:
         ev=self.db.events(store_id,active_only=True)
         return {'store':CONTEXT,'event_types':EVENT_LABELS,'version':self.db.version(store_id),'active_events':ev,
                 'risk_summary':risk_summary(ev),'proposals':self.db.actions(store_id,current_only=True),
+                'event_history':[{k:e[k] for k in ('id','kind','recorded_at','active')} for e in self.db.events(store_id)],
                 'history':self.db.actions(store_id),'audit':self.db.audit_log(35),
                 'operations':self.world.snapshot()}
     def resolve(self,event_id):
