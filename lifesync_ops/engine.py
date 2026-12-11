@@ -6,7 +6,7 @@ from .operations import OperationalWorld
 
 STORE_ID='KONDAPUR-01'
 CONTEXT={
-  'store_id':STORE_ID,'store':'Kondapur Grocery Micro-Fulfilment — synthetic training store',
+  'store_id':STORE_ID,'store':'Kondapur Grocery Micro-Fulfilment',
   'assets':[{'id':'CHILL-01','label':'Dairy chiller','category':'refrigeration','stock_units':140},
             {'id':'CHILL-02','label':'Backup chiller','category':'refrigeration','stock_units':30}],
   'people':[{'id':'lead','role':'shift_supervisor','name':'Shift Lead'},
@@ -93,7 +93,7 @@ def generate(events):
             volume=d['affected_orders'];out += [
                 proposal(f'{eid}:workload','workload_review',f'Review picking capacity for +{volume} orders','Validate workload against available staff before recommending overtime or redeployment.','medium',source_event=eid),
                 proposal(f'{eid}:lead','chat','Escalate peak-demand service risk','Make potential queue increase visible to the shift lead.','medium',text=f'Peak-demand report at {STORE_ID}: +{volume} orders. Confirm capacity response.'),
-                proposal(f'{eid}:priority','picking_priority_override','Approve limited picking-queue prioritisation','Shift lead to confirm capacity and authorise reprioritising up to five queued demo-store orders by their due times. No staff changes, customer messages, or promise changes.','medium',max_orders=5,source_event=eid)]
+                proposal(f'{eid}:priority','picking_priority_override','Approve limited picking-queue prioritisation','Shift lead to confirm capacity and authorise reprioritising up to five queued sample-store orders by their due times. No staff changes, customer messages, or promise changes.','medium',max_orders=5,source_event=eid)]
         elif k=='stock_mismatch':
             sku=d['sku'];out += [
                 proposal(f'{eid}:count','cycle_count',f'Start verified cycle count for {sku}','Shelf count does not match system record; create count task, do not blindly alter stock.','medium',sku=sku,source_event=eid),

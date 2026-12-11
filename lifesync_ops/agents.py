@@ -138,7 +138,7 @@ class SpecialistAgent:
         if name=='Order Fulfilment':
             queued=[o for o in context.get('orders',[]) if not o.get('attention')]
             relevant=bool(kinds&{'cold_chain','demand_spike','stock_mismatch','courier_delay','customer_complaint'})
-            return Finding(agent=name,summary=f'{len(queued)} orders not yet flagged; assess overlap' if relevant else 'No reported order disruption',impacts=['Human order review may be needed'] if relevant else [],evidence=['Synthetic order ledger'])
+            return Finding(agent=name,summary=f'{len(queued)} orders not yet flagged; assess overlap' if relevant else 'No reported order disruption',impacts=['Human order review may be needed'] if relevant else [],evidence=['Internal order record'])
         if name=='Workforce':
             staff=context.get('staff',{});available=max(0,staff.get('pickers_scheduled',0)-staff.get('pickers_reported_absent',0))
             relevant=bool(kinds&{'staff_absence','demand_spike'})
@@ -148,7 +148,7 @@ class SpecialistAgent:
             return Finding(agent=name,summary='Inbound ETA is reported but not supplier-verified' if relevant else 'No supplier delay reported',impacts=['Stock replenishment risk'] if relevant else [],evidence=['Reported supplier ETA'])
         if name=='Dispatch & Delivery':
             relevant=bool(kinds&{'courier_delay','demand_spike'})
-            return Finding(agent=name,summary='Review dispatch delay against order deadlines' if relevant else 'No reported dispatch incident',impacts=['Potential delivery delay'] if relevant else [],evidence=['Synthetic delivery ledger'])
+            return Finding(agent=name,summary='Review dispatch delay against order deadlines' if relevant else 'No reported dispatch incident',impacts=['Potential delivery delay'] if relevant else [],evidence=['Internal delivery record'])
         relevant=bool(kinds&{'cold_chain','power_outage','customer_complaint','safety_hazard'})
         return Finding(agent=name,summary='Qualified staff verification required' if relevant else 'No reported safety hazard',impacts=['Do not release affected stock without qualified decision'] if relevant else [],evidence=['Unverified worker reports'])
 

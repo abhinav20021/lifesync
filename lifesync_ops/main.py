@@ -154,7 +154,7 @@ def make_app(cfg:Config|None=None):
                 'supervisor_configured':cfg.supervisor_ready,'model':cfg.live_model,
                 'event_types':EVENT_LABELS,'store_twin':'SANDBOX_PERSISTED',
                 'agent_pipeline':True,'agents_llm_enabled':orchestrator.gemini is not None,
-                'notice':'PASSWORD-PROTECTED STAGING PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.' if cfg.public_deployment else 'LOCAL PILOT. No corporate SSO; use synthetic data until enterprise auth is implemented.'}
+                'notice':'Password-protected preview with sample data. No enterprise SSO or live retailer records are configured.' if cfg.public_deployment else 'Local preview with sample data. No enterprise SSO or live retailer records are configured.'}
 
     @app.get('/api/context')
     def context():return CONTEXT
@@ -246,13 +246,13 @@ def make_app(cfg:Config|None=None):
             f"Open tasks: {m['open_tasks']}",f"Pending approval actions: {sum(x['status']=='proposed' for x in s['proposals'])}"]
         lines += ['Reported: '+e['kind']+' ('+e['id']+')' for e in s['active_events']]
         lines += ['Next: '+t['title'] for t in ops['tasks'] if t['status']=='open'][:8]
-        return {'text':'\n'.join(lines),'lines':lines,'label':'Synthetic store briefing; no unverified fact treated as confirmed'}
+        return {'text':'\n'.join(lines),'lines':lines,'label':'Briefing from sample store records; unverified information is not treated as confirmed'}
 
     @app.get('/api/reports/incident.pdf')
     def incident_pdf(x_supervisor_token:str|None=Header(None)):
         supervisor(x_supervisor_token)
         data=make_incident_pdf(engine.snapshot())
-        return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="lifesync-synthetic-incident-record.pdf"'})
+        return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="storepulse-operational-incident-record.pdf"'})
 
     @app.get('/api/agents/trace')
     def agent_trace(run_id:str|None=None,limit:int=150):
@@ -321,7 +321,7 @@ def make_app(cfg:Config|None=None):
             if reserved['kind']=='picking_priority_override':
                 # Supervisor-only, internal demo-store operation. Never route to external POS APIs.
                 status,outcome='executed_demo',{'mode':'DEMO_STORE_ONLY',
-                    'message':'Priority change is confined to this demonstration store; no customer promises, employees or external systems were changed.'}
+                    'message':'Priority change is confined to workspace records; no customer promises, employees or external systems were changed.'}
             else:
                 status,outcome=execute(reserved,cfg)
             # Persistent SANDBOX store effects are real local data mutations, distinct from

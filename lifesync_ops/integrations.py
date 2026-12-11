@@ -65,7 +65,7 @@ def twiml_call(action, cfg:Config):
     from twilio.twiml.voice_response import VoiceResponse,Gather
     r=VoiceResponse()
     g=Gather(num_digits=1,timeout=9,action=f'{cfg.public_base}/twilio/confirm/{action["id"]}',method='POST')
-    g.say('LifeSync Ops automated maintenance coordination. A refrigeration issue was reported at Kondapur store. '
+    g.say('StorePulse Ops maintenance coordination. A refrigeration issue was reported at Kondapur store. '
           'Are you available for a technician dispatch discussion? Press 1 to acknowledge, or 2 if unavailable. '
           'No dispatch is assigned by this call.')
     r.append(g);r.say('No confirmed reply. We will request supervisor follow-up.');r.hangup()

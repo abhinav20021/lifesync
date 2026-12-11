@@ -33,7 +33,7 @@ def build_voice_outcome(event,applied):
     asset=getattr(event,'equipment_id',None)
     title=EVENTS.get(kind,'Store disruption')+(f' — {asset}' if asset else '')
     count=len(completed)
-    headline=f'{title} recorded. {count} internal demo-store action'+('s' if count!=1 else '')+' completed.'
+    headline=f'{title} recorded. {count} internal workspace action'+('s' if count!=1 else '')+' completed.'
     if kind=='cold_chain':
         held=metrics.get('held_units',0);flagged=metrics.get('orders_need_review',0)
         headline=(f'{asset or "Chiller"} fault recorded. {held} units currently on digital inspection hold; '
