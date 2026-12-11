@@ -312,8 +312,9 @@ function showVoiceOutcome(d){
  voiceOutcome=d;setVoiceFlow(3);const box=$('voice-result');if(!box)return;box.hidden=false;
  $('voice-result-title').textContent=d.title||'Report coordinated';
  $('voice-result-summary').textContent=d.headline||'Report recorded; review the operational changes.';
- $('voice-result-done').textContent=String(d.auto_executed??0)+' internal updates completed · Plan v'+String(d.plan_version??'—');
- $('voice-result-pending').textContent=d.pending?.length?'Supervisor decision awaiting review: '+d.pending.join('; '):'No supervisor approval required for this report. Open tasks are available in Store Evidence.';
+ $('voice-result-done').textContent=String(d.auto_executed??0)+' internal update'+(Number(d.auto_executed)===1?'':'s')+' recorded';
+ $('voice-pending-row').hidden=!d.pending?.length;
+ $('voice-result-pending').textContent=d.pending?.length?'Supervisor review required: '+d.pending.join('; '):'';
  $('voice-result-next').textContent=d.next_step||'Review the assigned tasks and any supervisor approvals.';
  $('voice-result-decisions').textContent=d.next_destination==='decisions'?'Review supervisor decision':'View assigned tasks';
 }
@@ -627,6 +628,8 @@ function bind(){
  $('finish-voice').addEventListener('click',finishVoiceReport);
  $('voice-read-result').addEventListener('click',speakVoiceOutcome);
  $('voice-result-decisions').addEventListener('click',()=>{const to=voiceOutcome?.next_destination==='decisions'?'decisions':'evidence';if(to==='evidence')showEvidence('work');location.hash='#'+to;routeView();});
+ document.addEventListener('pointerdown',e=>{const p=$('voice-health-panel');if(p?.open&&!p.contains(e.target))p.open=false;});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('voice-health-panel')?.open)$('voice-health-panel').open=false;});
  $('token-status').textContent=sessionStorage.getItem('lifesync_supervisor')?'Saved for session':'Not saved';
 }
 async function initialize(){

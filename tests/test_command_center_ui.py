@@ -111,3 +111,23 @@ def test_preview_copy_is_precise_without_repeated_demo_labels(tmp_path):
         assert 'sample store records' in page.lower()
         assert 'sample operational records' in login.lower()
         assert 'EXTERNAL EXECUTION ENABLED' in js
+
+
+def test_report_page_redesign_avoids_plan_version_and_moves_microphone_settings(tmp_path):
+    with TestClient(make_app(Config(db_path=str(tmp_path/'report-appearance.db')))) as client:
+        page=client.get('/').text
+        js=client.get('/static/command-center.js').text
+        css=client.get('/static/command-center.css').text
+        report=page.split('id="view-report"',1)[1].split('id="view-agents"',1)[0]
+        assert report.count('id="voice-health-panel"') == 1
+        assert report.index('id="voice-health-panel"') < report.index('id="intake"')
+        assert 'aria-label="Microphone settings"' in report
+        assert 'Microphone settings &amp; troubleshooting (optional)' not in report
+        assert 'id="voice-result-done"' in report
+        assert 'id="voice-pending-row"' in report
+        assert 'Plan v'+chr(39) not in js
+        assert "' internal update'" in js
+        assert '#view-report .voice-result-head' in css
+        assert '#view-report #voice-health-panel .voice-support-content' in css
+        assert 'data-workspace="overview"' in page
+        assert 'data-workspace="decisions"' in page
