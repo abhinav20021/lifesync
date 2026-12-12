@@ -38,7 +38,9 @@ class Approval(BaseModel):
 
 def make_app(cfg:Config|None=None):
     cfg=cfg or default_config
-    if cfg.public_deployment and not cfg.staging_ready:
+    if cfg.public_guest_demo and (not cfg.public_deployment or cfg.external or len(cfg.session_secret)<32):
+        raise RuntimeError('PUBLIC_GUEST_DEMO requires PUBLIC_DEPLOYMENT, a strong session secret, and external actions disabled')
+    if cfg.public_deployment and not cfg.public_guest_demo and not cfg.staging_ready:
         raise RuntimeError('PUBLIC_DEPLOYMENT requires APP_ACCESS_PASSWORD (16+ chars) and APP_SESSION_SECRET (32+ chars); APP_ACCESS_PASSWORD must differ from SUPERVISOR_TOKEN')
     store=Store(cfg.db_path)
     engine=Engine(store)
@@ -47,6 +49,16 @@ def make_app(cfg:Config|None=None):
     orchestrator=AgentOrchestrator(engine,trace_bus,cfg)
     event_lock=__import__("asyncio").Lock()
     request_windows=defaultdict(deque)
+    guest_http=deque()
+    guest_voice=deque()
+    active_guest_voice=0
+
+    def guest_budget(window, limit, seconds=600):
+        t=time.monotonic()
+        while window and window[0]<t-seconds:window.popleft()
+        if len(window)>=limit:return False
+        window.append(t)
+        return True
     app.state.db=store;app.state.engine=engine;app.state.cfg=cfg
     app.state.trace_bus=trace_bus;app.state.orchestrator=orchestrator
 
@@ -75,6 +87,15 @@ def make_app(cfg:Config|None=None):
     @app.middleware('http')
     async def protect_demo(request: Request, call_next):
         p=request.url.path
+        # Guest mode is deliberately single-instance, bounded and sample-data only.
+        if cfg.public_guest_demo and request.method=='POST':
+            if p=='/api/events/webhook' or p.startswith('/twilio/'):
+                return JSONResponse({'detail':'External integrations are disabled in the public demo.'},status_code=403)
+            if p in ('/api/events/interpret','/api/agents/intake','/api/vision/intake','/api/telemetry/simulate','/api/events'):
+                if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
+                    return JSONResponse({'detail':'Open the demo homepage first.'},status_code=401)
+                if not guest_budget(guest_http,24):
+                    return JSONResponse({'detail':'Shared demo capacity reached. Please retry later.'},status_code=429)
         # Per-process staging limiter; for production use a shared edge rate limiter.
         if request.method=='POST' and p in ('/login','/api/agents/intake','/api/vision/intake',
                                             '/api/telemetry/simulate','/api/events/webhook'):
@@ -87,7 +108,11 @@ def make_app(cfg:Config|None=None):
         if cfg.public_deployment and p not in ('/healthz','/readyz','/login','/static/login.css') and not p.startswith('/twilio/') and p!='/api/events/webhook':
             if not signed_session_valid(request.cookies.get(SESSION_COOKIE)):
                 if p=='/' and request.method=='GET':
-                    response=RedirectResponse('/login',status_code=303)
+                    if cfg.public_guest_demo:
+                        response=await call_next(request)
+                        response.set_cookie(SESSION_COOKIE,new_session(),max_age=12*3600,httponly=True,secure=True,samesite='strict')
+                        response.headers['Cache-Control']='no-store'
+                    else:response=RedirectResponse('/login',status_code=303)
                 else:
                     response=JSONResponse({'detail':'Sign in to StorePulse Ops first.'},status_code=401)
             else:response=await call_next(request)
@@ -113,13 +138,13 @@ def make_app(cfg:Config|None=None):
 
     @app.get('/login', response_class=HTMLResponse)
     def login_page():
-        if not cfg.public_deployment:
+        if not cfg.public_deployment or cfg.public_guest_demo:
             return RedirectResponse('/', status_code=303)
         return (STATIC_DIR/'login.html').read_text(encoding='utf8')
 
     @app.post('/login')
     async def login(request: Request):
-        if not cfg.public_deployment:
+        if not cfg.public_deployment or cfg.public_guest_demo:
             return RedirectResponse('/', status_code=303)
         form = await request.form()
         provided = str(form.get('password', ''))
@@ -154,7 +179,8 @@ def make_app(cfg:Config|None=None):
                 'supervisor_configured':cfg.supervisor_ready,'model':cfg.live_model,
                 'event_types':EVENT_LABELS,'store_twin':'SANDBOX_PERSISTED',
                 'agent_pipeline':True,'agents_llm_enabled':orchestrator.gemini is not None,
-                'notice':'Password-protected preview with sample data. No enterprise SSO or live retailer records are configured.' if cfg.public_deployment else 'Local preview with sample data. No enterprise SSO or live retailer records are configured.'}
+                'public_guest_demo':cfg.public_guest_demo,
+                'notice':'Public shared demo: use sample data only; reports are visible to other visitors.' if cfg.public_guest_demo else 'Password-protected preview with sample data. No enterprise SSO or live retailer records are configured.' if cfg.public_deployment else 'Local preview with sample data. No enterprise SSO or live retailer records are configured.'}
 
     @app.get('/api/context')
     def context():return CONTEXT
@@ -304,6 +330,12 @@ def make_app(cfg:Config|None=None):
             validated=EventInput.model_validate(obj)
             return {'draft':validated.model_dump(),'status':'review_before_recording'}
         except Exception as exc:
+            if cfg.public_guest_demo:
+                from .agents import classify_gemini_failure
+                reason=classify_gemini_failure(exc)
+                log.warning('Guest interpretation failed: %s',reason)
+                if reason=='quota_or_rate_limit':raise HTTPException(429,'Gemini quota or rate limit reached. Please try again later.') from exc
+                raise HTTPException(422,'Gemini could not interpret this report. Check the details or try again.') from exc
             raise HTTPException(422,'Gemini interpretation needs clarification: '+str(exc)[:350]) from exc
 
     @app.post('/api/events/{event_id}/resolve')
@@ -349,10 +381,22 @@ def make_app(cfg:Config|None=None):
 
     @app.websocket('/ws/live')
     async def voice_ws(ws:WebSocket):
+        nonlocal active_guest_voice
         if cfg.public_deployment and not signed_session_valid(ws.cookies.get(SESSION_COOKIE)):
             await ws.close(code=1008)
             return
-        await live_socket(ws,cfg,orchestrator,event_lock)
+        if not cfg.public_guest_demo:
+            await live_socket(ws,cfg,orchestrator,event_lock)
+            return
+        if active_guest_voice>=2 or not guest_budget(guest_voice,12):
+            await ws.close(code=1013)
+            return
+        active_guest_voice+=1
+        try:
+            import asyncio
+            await asyncio.wait_for(live_socket(ws,cfg,orchestrator,event_lock),timeout=180)
+        except TimeoutError:pass
+        finally:active_guest_voice-=1
 
     @app.post('/twilio/voice/{action_id}')
     async def twilio_voice(action_id:str,request:Request):
