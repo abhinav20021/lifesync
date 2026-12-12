@@ -34,6 +34,7 @@ class Config:
     public_base: str = os.getenv("PUBLIC_HTTPS_BASE_URL", "").rstrip("/")
     # Staging deployment security. Local development keeps browser login off by default.
     public_deployment: bool = enabled("PUBLIC_DEPLOYMENT")
+    public_guest_demo: bool = enabled("PUBLIC_GUEST_DEMO")
     app_password: str = os.getenv("APP_ACCESS_PASSWORD", "")
     session_secret: str = os.getenv("APP_SESSION_SECRET", "")
 
