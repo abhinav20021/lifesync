@@ -99,3 +99,26 @@ def test_execution_ledger_keeps_event_identity_after_resolution(tmp_path):
         assert 'function buildEffectGroups(s)' in js
         assert 'data-ledger-group' in js
         assert 'payload.source_event' in js
+
+
+def test_public_guest_demo_no_password_and_protected_supervisor(tmp_path):
+    cfg=Config(db_path=str(tmp_path/'public-guest.db'),public_deployment=True,public_guest_demo=True,
+               app_password='',session_secret='g'*40,supervisor_token='test-supervisor-token-123',external=False)
+    with TestClient(make_app(cfg),base_url='https://testserver') as client:
+        assert client.get('/api/info').status_code==401
+        root=client.get('/',follow_redirects=False)
+        assert root.status_code==200
+        assert 'lifesync_ops_session' in root.headers['set-cookie']
+        assert 'HttpOnly' in root.headers['set-cookie'] and 'Secure' in root.headers['set-cookie']
+        assert client.get('/api/info').json()['public_guest_demo'] is True
+        assert client.get('/api/state').status_code==200
+        assert client.post('/api/demo/reset').status_code==403
+        assert client.post('/api/events/webhook',json={}).status_code==403
+        assert client.get('/login',follow_redirects=False).headers['location']=='/'
+
+def test_public_guest_mode_refuses_external_actions(tmp_path):
+    import pytest
+    cfg=Config(db_path=str(tmp_path/'unsafe-guest.db'),public_deployment=True,public_guest_demo=True,
+               session_secret='g'*40,external=True)
+    with pytest.raises(RuntimeError,match='external actions disabled'):
+        make_app(cfg)
