@@ -86,6 +86,7 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
             audio_allowed=asyncio.Event()
             audio_allowed.set()
             # Only audio levels and frame counts; never store raw speech.
+            recorded_reports=0
             received_packets=0
             signal_packets=0
             highest_peak=0
@@ -118,6 +119,7 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                         if message.get('type')=='audio_end' and audio_allowed.is_set():
                             await session.send_realtime_input(audio_stream_end=True)
             async def gemini_to_client():
+                nonlocal recorded_reports
                 while True:
                     async for r in session.receive():
                         if r.tool_call:
@@ -126,12 +128,14 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                             for fc in r.tool_call.function_calls:
                                 try:
                                     if fc.name!='report_event':raise ValueError('Unrecognized function')
+                                    if cfg.public_guest_demo and recorded_reports>=2:raise ValueError('Guest voice report limit reached; start a new session.')
                                     args=dict(fc.args or {})
                                     args['source']='voice'
                                     validated=EventInput.model_validate(args)
                                     if not orchestrator or not event_lock:raise RuntimeError('No intake orchestrator')
                                     async with event_lock:
                                         applied=await orchestrator.process(validated)
+                                        recorded_reports+=1
                                     outcome=build_voice_outcome(validated,applied)
                                     await ws.send_json({'type':'applied',**outcome})
                                     result={'status':'recorded', 'event_id':applied['event_id'],
@@ -168,10 +172,14 @@ async def live_socket(ws:WebSocket,cfg:Config,orchestrator=None,event_lock=None)
                                     if part.inline_data and part.inline_data.data:
                                         await ws.send_json({'type':'audio','data':base64.b64encode(part.inline_data.data).decode()})
             tasks=[asyncio.create_task(client_to_gemini()),asyncio.create_task(gemini_to_client())]
-            done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:task.cancel()
-            for task in done:
-                if not task.cancelled() and task.exception():raise task.exception()
+            try:
+                done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if not task.cancelled() and task.exception():raise task.exception()
+            finally:
+                for task in tasks:
+                    if not task.done():task.cancel()
+                await asyncio.gather(*tasks,return_exceptions=True)
     except asyncio.CancelledError:pass
     except Exception as exc:
         log.exception('Gemini Live bridge failed')
